@@ -43,6 +43,7 @@ textarea{min-height:130px;font-family:ui-monospace,monospace;font-size:14px}
 .bags{display:grid;grid-template-columns:repeat(auto-fill,minmax(110px,1fr));gap:10px}
 .bag{background:var(--panel);border-radius:14px;padding:12px;border-bottom:5px solid var(--blue)}
 .bag b{font-size:28px;display:block;line-height:1}
+.bag b.word{font-size:20px;overflow-wrap:anywhere}
 .meter{height:8px;background:var(--line);border-radius:99px;overflow:hidden;margin-top:8px}.meter i{display:block;height:100%;background:#1f8a3b}
 .ctr{display:flex;gap:8px;align-items:center}.ctr button{min-width:46px;padding:0}
 .err{background:#fde8e8;color:#7a0b0b;border-radius:10px;padding:10px 12px;margin-top:10px}
@@ -173,6 +174,10 @@ body.viewing{overflow:hidden}
     <button class="alt" id="sample">Try a sample</button>
   </div>
   <div id="setupMsg"></div>
+  <div id="checkWrap" hidden>
+    <button class="alt" id="checkSet" style="margin-top:10px">Check bags against the full set list</button>
+    <div id="checkMsg"></div>
+  </div>
   <details style="margin-top:14px"><summary>Reset</summary>
     <p class="mute">Clears the loaded list and your sorting progress on this device.</p>
     <button class="alt" id="reset">Clear everything</button>
@@ -276,7 +281,7 @@ function renderBags(){
   rows.forEach((r, i) => { const b = bags[r.bag] ||= { total: 0, done: 0 }; b.total += r.qty; b.done += Math.min(done[i] || 0, r.qty); });
   $('bags').innerHTML = Object.keys(bags).sort(bagOrder).map(k => {
     const b = bags[k], pct = Math.round(100 * b.done / b.total);
-    return `<div class="bag" role="button" tabindex="0" data-bag="${esc(k)}" aria-label="Show what is in ${U(0)} ${esc(k)}"><span class="mute">${U(1)}</span><b>${esc(k)}</b><span class="mute">${b.done} of ${b.total}</span><div class="meter"><i style="width:${pct}%"></i></div></div>`;
+    return `<div class="bag" role="button" tabindex="0" data-bag="${esc(k)}" aria-label="Show what is in ${U(0)} ${esc(k)}"><span class="mute">${U(1)}</span><b${/^\d+$/.test(k) || k.length < 4 ? '' : ' class="word"'}>${esc(k)}</b><span class="mute">${b.done} of ${b.total}</span><div class="meter"><i style="width:${pct}%"></i></div></div>`;
   }).join('');
 }
 
@@ -284,7 +289,7 @@ function renderAll(){
   const has = rows.length > 0;
   $('sortCard').hidden = !has; $('bagsWrap').hidden = !has; $('pileCard').hidden = !has; if (!has && !$('viewer').hidden) closeViewer();
   $('setupCard').querySelector('h2').textContent = has ? 'Change set' : 'Set up your set';
-  $('bagsWrap').querySelector('h2').textContent = U(1) + 's'; $('addSet').hidden = !(has && unit === 'set');
+  $('bagsWrap').querySelector('h2').textContent = U(1) + 's'; $('addSet').hidden = !(has && unit === 'set'); $('checkWrap').hidden = !(has && unit === 'bag');
   const parts = rows.reduce((s, r) => s + r.qty, 0);
   const nb = new Set(rows.map(r => r.bag)).size;
   $('setline').textContent = has ? `${setName || 'Your set'}: ${parts} pieces in ${nb} ${U()}${nb === 1 ? '' : 's'}` : 'No set loaded yet. Start by setting up your set below.';
@@ -383,7 +388,8 @@ function useList(text, name){
   const bl = Object.keys(per).sort(bagOrder);
   $('setupMsg').innerHTML = `<p class="tag ok">Loaded ${parsed.length} lines</p><p class="mute">${bl.map(b => `Bag ${esc(b)}: ${per[b]} pieces`).join(' · ')}</p>` +
     (bl.length < 2 ? '<p class="err">Everything is in one bag. That usually means the bag numbers were not read correctly. Check the list, or send me a copy of what you pasted.</p>' : '');
-  $('result').innerHTML = ''; renderAll(); window.scrollTo({ top: 0, behavior: 'smooth' });
+  $('result').innerHTML = ''; $('checkMsg').innerHTML = ''; renderAll(); window.scrollTo({ top: 0, behavior: 'smooth' });
+  checkSet(true);
 }
 $('load').addEventListener('click', () => useList($('csv').value, $('setName').value.trim()));
 $('sample').addEventListener('click', () => { $('csv').value = SAMPLE; $('setName').value = 'Sample set (made up)'; useList(SAMPLE, 'Sample set (made up)'); });
@@ -529,11 +535,78 @@ async function loadSet(add){
   store.set('rows', rows); store.set('name', setName); store.set('done', done); store.set('unit', unit);
   $('setupMsg').innerHTML = `<p class="tag ok">Loaded ${esc(name)}: ${extra.reduce((s, r) => s + r.qty, 0)} pieces</p>` +
     (add2 ? '' : '<p class="mute">To sort a mixed pile from several sets, type another set number and press "Add as another set".</p>');
-  $('result').innerHTML = ''; renderAll();
+  $('result').innerHTML = ''; $('checkMsg').innerHTML = ''; renderAll();
 }
 $('loadSet').addEventListener('click', () => loadSet(false));
 $('addSet').addEventListener('click', () => loadSet(true));
-$('reset').addEventListener('click', () => { rows = []; done = {}; setName = ''; unit = 'bag'; store.set('unit', unit); store.set('rows', []); store.set('done', {}); store.set('name', ''); store.set('csv', ''); $('csv').value = ''; $('setName').value = ''; $('result').innerHTML = ''; renderAll(); });
+
+// ---------- Check the bag lists against the full set list ----------
+// Bag lists use BrickLink part and colour names; the full list uses Rebrickable's. Most are the same.
+// Anything in the full list that no bag has goes into an extra "Leftovers" bag.
+const LEFT = 'Leftovers';
+// Colour names: compare ignoring case, spaces, dashes and grey/gray. Guess: Rebrickable's "Opal Trans-" is BrickLink's "Satin Trans-", "Vibrant Coral" is "Coral".
+const cnorm = s => String(s || '').toLowerCase().replace(/grey/g, 'gray').replace(/^opal\b/, 'satin').replace(/^vibrant\b/, '').replace(/[^a-z0-9]/g, '');
+const BLBYN = Object.fromEntries(Object.values(BLCOL).map(n => [cnorm(n), n]));
+// Part numbers known to differ between the two sites (Rebrickable -> BrickLink). Guesses, kept short on purpose.
+const PALIAS = { '32123b': '4265c', '32123a': '4265c', '3794b': '15573', '3794a': '3794', '6141': '4073' };
+const pnorm = p => { const x = String(p || '').toLowerCase().trim(); return PALIAS[x] || x; };
+function compareWithSet(full){
+  const bagItems = [];
+  const idx = {};
+  rows.forEach(r => { if (r.bag === LEFT) return; const k = pnorm(r.part) + '|' + cnorm(r.color);
+    if (!idx[k]) bagItems.push(idx[k] = { part: r.part, color: r.color, left: 0, bags: new Set() });
+    idx[k].left += r.qty; idx[k].bags.add(r.bag); });
+  const need = full.map(([part, color, qty]) => ({ part, color, qty, need: qty }));
+  const guesses = [];
+  const take = (n, b, why) => { const q = Math.min(n.need, b.left); if (q <= 0) return; n.need -= q; b.left -= q; if (why) guesses.push({ n, b, q, why }); };
+  // 1. Same part number and colour.
+  need.forEach(n => { const b = idx[pnorm(n.part) + '|' + cnorm(n.color)]; if (b) take(n, b, pnorm(n.part) !== String(n.part).toLowerCase() ? 'part numbers differ between the sites' : ''); });
+  // 2. Same colour, part number differs only by a print code or a mould letter (e.g. 3069 / 3069b / 3069bpr0001).
+  need.forEach(n => { if (n.need) bagItems.forEach(b => { if (n.need && b.left && cnorm(b.color) === cnorm(n.color) && base(pnorm(b.part)) === base(pnorm(n.part))) take(n, b, 'similar part number'); }); });
+  // 3. The bag list gave no colour for this part.
+  need.forEach(n => { if (n.need) bagItems.forEach(b => { if (n.need && b.left && !b.color && base(pnorm(b.part)) === base(pnorm(n.part))) take(n, b, 'bag list has no colour'); }); });
+  const missing = need.filter(n => n.need > 0).map(n => {
+    // Same shape left over in the bag lists under another colour name: probably the sites name the colour differently.
+    const other = bagItems.filter(b => b.left && base(pnorm(b.part)) === base(pnorm(n.part)));
+    return { ...n, hint: other.length ? `Your bag lists have ${other.map(b => `${b.left} in ${b.color || 'no colour'} (${U()} ${[...b.bags].sort(bagOrder).join(', ')})`).join('; ')} that did not match. Maybe the same piece with a different colour name: check by eye.` : '' };
+  });
+  const extra = bagItems.filter(b => b.left > 0);
+  return { missing, extra, guesses };
+}
+async function checkSet(auto){
+  const box = $('checkMsg');
+  const m = ($('setName').value || setName).match(/\b(\d{3,7})(?:-(\d+))?\b/);
+  if (!m) { if (!auto) box.innerHTML = '<p class="err">Type the set number above first, e.g. 42115.</p>'; return; }
+  const num = `${m[1]}-${m[2] || 1}`;
+  box.innerHTML = `<p><span class="spin"></span> Comparing your bags with the full parts list of set ${esc(num)}…</p>`;
+  let data;
+  try {
+    const res = await fetch(SETS + encodeURIComponent(num) + '.json');
+    if (res.status === 404) { box.innerHTML = `<p class="err">No full parts list found for set ${esc(num)}, so the bags could not be checked.</p>`; return; }
+    if (!res.ok) throw new Error('error ' + res.status);
+    data = await res.json();
+  } catch (e) { box.innerHTML = `<p class="err">Could not get the full parts list to check the bags (${esc(e.message)}).</p>`; return; }
+  if (unit !== 'bag' || !rows.length) { box.innerHTML = ''; return; }
+  // Start again from the bag lists alone. Leftovers rows are always at the end, so other rows keep their sorting progress.
+  const firstLeft = rows.findIndex(r => r.bag === LEFT);
+  if (firstLeft >= 0) { rows.slice(firstLeft).forEach((r, j) => delete done[firstLeft + j]); rows = rows.filter(r => r.bag !== LEFT); }
+  const full = data.p || [], { missing, extra, guesses } = compareWithSet(full);
+  const total = full.reduce((s, p) => s + p[2], 0), miss = missing.reduce((s, n) => s + n.need, 0);
+  rows = rows.concat(missing.map(n => ({ part: n.part, color: BLBYN[cnorm(n.color)] || n.color, bag: LEFT, qty: n.need, hint: n.hint })));
+  store.set('rows', rows); store.set('done', done); renderAll(); if (sheetBag != null) renderBagSheet();
+  const pl = (k, w) => `${k} ${w}${k === 1 ? '' : 's'}`;
+  const li = a => `<ul style="margin:6px 0;padding-left:20px">${a.join('')}</ul>`;
+  let html = miss
+    ? `<p class="tag">Checked against set ${esc(num)}</p><p>The full list has ${total} pieces. Your bag lists are missing <b>${pl(miss, 'piece')}</b> (${pl(missing.length, 'kind')} of part). They are now in an extra bag called <b>${LEFT}</b>.</p>`
+    : `<p class="tag ok">Checked against set ${esc(num)}</p><p>Your bag lists have every piece of the full list (${total} pieces). No leftovers.</p>`;
+  if (miss) html += `<details><summary>What is in ${LEFT}</summary>${li(missing.map(n => `<li>${n.need} × ${esc(n.part)} ${esc(n.color)}${n.hint ? `<br><span class="mute">${esc(n.hint)}</span>` : ''}</li>`))}</details>`;
+  if (guesses.length) html += `<details><summary>${guesses.length} ${guesses.length === 1 ? 'match' : 'matches'} made by a guess</summary><p class="mute">The two sites number some parts or colours differently. These were treated as the same piece:</p>${li(guesses.map(g => `<li>${g.q} × ${esc(g.n.part)} ${esc(g.n.color)} = ${esc(g.b.part)} ${esc(g.b.color || '')} (${esc(g.why)})</li>`))}</details>`;
+  if (extra.length) html += `<details><summary>${pl(extra.reduce((s, b) => s + b.left, 0), 'piece')} in your bags but not in the full list</summary><p class="mute">Usually the same piece under a different number on the other site, or spares. Nothing was changed for these.</p>${li(extra.map(b => `<li>${b.left} × ${esc(b.part)} ${esc(b.color || '')} (${U()} ${[...b.bags].sort(bagOrder).join(', ')})</li>`))}</details>`;
+  html += `<p class="mute">Spare pieces are not counted. Minifigures: the bag sites often list a whole figure, which this check cannot open up, so its parts may show up in ${LEFT}.</p>`;
+  box.innerHTML = html;
+}
+$('checkSet').addEventListener('click', () => checkSet(false));
+$('reset').addEventListener('click', () => { $('checkMsg').innerHTML = ''; rows = []; done = {}; setName = ''; unit = 'bag'; store.set('unit', unit); store.set('rows', []); store.set('done', {}); store.set('name', ''); store.set('csv', ''); $('csv').value = ''; $('setName').value = ''; $('result').innerHTML = ''; renderAll(); });
 
 $('csv').value = store.get('csv', ''); $('setName').value = setName;
 updateLinks(); renderAll();
@@ -947,7 +1020,7 @@ function renderBagSheet(){
   const shown = list.filter(r => !hide || r.got < r.qty).sort((a, b) => (a.got >= a.qty) - (b.got >= b.qty) || String(a.color).localeCompare(String(b.color)) || String(a.part).localeCompare(String(b.part), undefined, { numeric: true }));
   $('bsList').innerHTML = shown.length ? shown.map(r => `<div class="prow${r.got >= r.qty ? ' full' : ''}">
       ${refImg(r.part, r.color, '') || '<span></span>'}
-      <div><b>${esc(r.name || r.part)}</b><br><span class="mute">${[r.name ? esc(r.part) : '', esc(r.color || '')].filter(Boolean).join(' · ')}</span></div>
+      <div><b>${esc(r.name || r.part)}</b><br><span class="mute">${[r.name ? esc(r.part) : '', esc(r.color || '')].filter(Boolean).join(' · ')}</span>${r.hint ? `<br><span class="mute" style="font-size:13px">${esc(r.hint)}</span>` : ''}</div>
       <div class="ctr"><button class="alt" data-bsdec="${r.i}" aria-label="One less sorted">−</button><span>${r.got} / ${r.qty}</span><button data-bsinc="${r.i}" aria-label="One more sorted">+</button></div>
     </div>`).join('') : '<p class="mute">Everything in this bag is sorted.</p>';
 }
@@ -963,7 +1036,7 @@ $('bagSheet').addEventListener('click', e => {
 });
 $('bsHide').addEventListener('change', renderBagSheet);
 
-window.__lbs = { parseList, lookup, base, showMatches, segment, announce };
+window.__lbs = { compareWithSet, checkSet, parseList, lookup, base, showMatches, segment, announce };
 }
 </script>
 </body>
