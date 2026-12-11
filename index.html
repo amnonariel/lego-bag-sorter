@@ -51,6 +51,13 @@ details summary{cursor:pointer;font-weight:600}
 @keyframes r{to{transform:rotate(1turn)}}@media(prefers-reduced-motion:reduce){.spin{animation:none}}
 .stage{position:relative;border-radius:14px;overflow:hidden;background:#222}
 .stage video,.stage canvas{display:block;width:100%;height:auto}
+.pop{position:absolute;z-index:3;width:min(230px,72%);background:var(--panel);color:var(--ink);border-radius:14px;padding:10px;box-shadow:0 6px 24px rgba(0,0,0,.35);display:grid;gap:6px}
+.pop button{min-height:44px;padding:6px 10px;font-size:15px;width:100%}
+.pop .ptop{display:flex;gap:8px;align-items:center;font-size:14px;line-height:1.25}
+.pop .ptop img{width:40px;height:40px;object-fit:contain;background:#fff;border-radius:6px;flex:none}
+.pop .ptop span{flex:1}
+.pop .x{width:36px;min-height:36px;padding:0;flex:none}
+.pop .two{display:grid;grid-template-columns:1fr 1fr;gap:6px}
 .chip{display:inline-flex;align-items:center;gap:6px;font-weight:700;padding:4px 10px;border-radius:99px;color:#fff;font-size:14px}
 @media(max-width:600px){.bagnum{min-width:96px;height:96px;font-size:50px}}
 </style>
@@ -66,10 +73,11 @@ details summary{cursor:pointer;font-weight:600}
   <div class="stage" id="stage">
     <video id="video" playsinline muted hidden></video>
     <canvas id="pileCanvas" hidden></canvas>
+    <div id="pop" class="pop" hidden></div>
   </div>
   <div class="row">
     <button class="red" id="camBtn">Start camera</button>
-    <button class="alt" id="scanBtn" hidden>Freeze to tap pieces</button>
+    <button class="alt" id="scanBtn" hidden>Freeze picture</button>
     <label class="mute" style="display:flex;gap:6px;align-items:center;flex:1 1 100%"><input type="checkbox" id="showAll" style="width:auto;min-height:0"> Also show pieces that are not identified</label>
     <label class="btn alt" style="border:2px solid var(--ink);background:transparent;color:var(--ink)">Use a photo<input type="file" id="pilePhoto" accept="image/*" capture="environment" hidden></label>
   </div>
@@ -520,13 +528,14 @@ function drawPile(){
   pieces.forEach((p, k) => {
     const x = p.x * W, y = p.y * H, w = p.w * W, h = p.h * H;
     const busy = p.state === 'wait' || p.state === 'new';
+    if (p.ignored) return;
     if (overlay && p.missed > 2) return; // lost from view: hide its box, keep its answer a moment in case it comes back
-    if (!showAll && !p.sorted && !p.match && k !== sel) {
+    if (!showAll && !p.sorted && !p.match && p !== popP) {
       if (busy && p.seen !== 1) { ctx.globalAlpha = 0.55; ctx.fillStyle = '#fff'; ctx.beginPath(); ctx.arc(x + w / 2, y + h / 2, fs / 5, 0, 7); ctx.fill(); ctx.globalAlpha = 1; }
       return;
     }
     const col = p.sorted ? '#888' : busy ? '#fff' : p.match ? bagColor(p.row.bag) : '#666';
-    ctx.lineWidth = k === sel ? fs / 4 : fs / 8; ctx.strokeStyle = col; ctx.globalAlpha = p.sorted ? 0.5 : 1;
+    ctx.lineWidth = p === popP ? fs / 4 : fs / 8; ctx.strokeStyle = col; ctx.globalAlpha = p.sorted ? 0.5 : 1;
     ctx.strokeRect(x - 4, y - 4, w + 8, h + 8);
     const txt = p.sorted ? '✓' : busy ? '…' : p.state === 'err' ? '!' : p.match ? (p.sure ? p.row.bag : p.bags.join('/') + '?') : '?';
     ctx.font = `800 ${fs}px Rubik, system-ui, sans-serif`;
@@ -535,16 +544,17 @@ function drawPile(){
     ctx.fillStyle = busy ? '#000' : '#fff'; ctx.textBaseline = 'middle'; ctx.fillText(txt, x - 4 + fs * 0.4, ty + th / 2 + 1);
     ctx.globalAlpha = 1;
   });
+  placePop();
   const n = pieces.length, ok = pieces.filter(p => p.match).length, wait = pieces.filter(p => p.state === 'wait').length;
-  $('pileMsg').textContent = overlay ? (n ? `Live: ${n} pieces in view, ${ok} matched to a bag. Hold the phone still for a moment so new pieces get identified.` : 'Live: point the camera at pieces on a plain surface.') : !n ? (src ? 'No pieces found. Use a plain surface that contrasts with the pieces, and leave gaps between them.' : '')
+  $('pileMsg').textContent = overlay ? (n ? `Live: ${n} pieces in view, ${ok} matched to a bag. Tap a label to mark the piece as sorted.` : 'Live: point the camera at pieces on a plain surface.') : !n ? (src ? 'No pieces found. Use a plain surface that contrasts with the pieces, and leave gaps between them.' : '')
     : wait ? `Found ${n} pieces. Identifying… ${n - wait} of ${n} done.`
-    : `${ok} of ${n} pieces matched to a bag. Tap a piece for details, or to mark it sorted. Tap a piece with no label to identify it. "2/3?" means check the colour. Unidentified pieces are hidden unless you tick the box above.`;
+    : `${ok} of ${n} pieces matched to a bag. Tap a piece to put it in its bag. Tap a spot with no label to identify a missed piece. "2/3?" means check the colour. Unidentified pieces are hidden unless you tick the box above.`;
   const counts = {}; pieces.forEach(p => { if (p.match && !p.sorted) counts[p.row.bag] = (counts[p.row.bag] || 0) + 1; });
   $('pileLegend').innerHTML = Object.keys(counts).sort(bagOrder).map(b => `<span class="chip" style="background:${bagColor(b)}">Bag ${esc(b)} · ${counts[b]}</span>`).join('');
 }
 
 async function scan(){
-  if (scanning) return; scanning = true; sel = -1; $('pileDetail').innerHTML = '';
+  if (scanning) return; scanning = true; closePop(); $('pileDetail').innerHTML = '';
   try {
     if (stream) { const v = $('video'), c = document.createElement('canvas'); c.width = v.videoWidth; c.height = v.videoHeight; c.getContext('2d').drawImage(v, 0, 0); src = c; }
     const small = document.createElement('canvas'), k = Math.min(1, 480 / Math.max(src.width, src.height));
@@ -566,41 +576,65 @@ async function scan(){
   } finally { scanning = false; }
 }
 
-async function identifyOne(p, k){
+async function identifyOne(p){
   try { const { blob, url } = await cropBlob(p); p.thumb = url; p.cands = await askBrickognize(blob); p.state = 'ok'; decide(p); }
   catch (e) { p.state = 'err'; p.err = e.message; }
-  drawPile(); showPiece(k);
+  drawPile(); if (popP === p) openPop(p);
 }
-function showPiece(k){
-  sel = k; drawPile(); const p = pieces[k]; if (!p) { $('pileDetail').innerHTML = ''; return; }
-  let html = `<div class="cand" style="grid-template-columns:72px minmax(0,1fr)">${p.thumb ? `<img src="${p.thumb}" alt="" style="width:72px;height:72px">` : '<span></span>'}<div>`;
+// ---------- Popup next to a tapped piece (works on the live video too) ----------
+let popP = null;
+function closePop(){ popP = null; sel = -1; $('pop').hidden = true; }
+function placePop(){
+  const pop = $('pop'); if (!popP) return;
+  if (!pieces.includes(popP) || (live && popP.missed > 6)) { closePop(); return; }
+  const st = $('stage').getBoundingClientRect(), cw = st.width, ch = st.height, pw = pop.offsetWidth, ph = pop.offsetHeight;
+  const cx = (popP.x + popP.w / 2) * cw, below = (popP.y + popP.h) * ch + 10, above = popP.y * ch - ph - 10;
+  let left = Math.min(Math.max(6, cx - pw / 2), cw - pw - 6);
+  let top = below + ph < ch - 6 ? below : above > 6 ? above : Math.max(6, ch - ph - 6);
+  pop.style.left = left + 'px'; pop.style.top = top + 'px';
+}
+function openPop(p){
+  popP = p; sel = pieces.indexOf(p); const pop = $('pop');
+  let html = `<div class="ptop">${p.thumb ? `<img src="${p.thumb}" alt="">` : ''}<span>`;
   if (p.match) {
     const c = p.match.c;
-    html += `<b>${esc(c.name || c.id)}</b> <span class="tag">${esc(c.id)}</span><br><span class="mute">${p.sure ? 'Goes in bag ' + esc(p.row.bag) : 'Could be bag ' + esc(p.bags.join(' or ')) + '. Pick the one whose colour matches.'}</span></div></div>`;
-    html += p.match.hits.map(h => `<div class="row"><button data-put="${h.i}" style="background:${bagColor(h.bag)};color:#fff">Put in bag ${esc(h.bag)}${h.color ? ' · ' + esc(h.color) : ''}</button><span class="mute">${done[h.i] || 0} of ${h.qty} sorted</span></div>`).join('');
-  } else html += `<b>${p.state === 'err' ? 'Could not identify' : 'Not in this set, or unclear'}</b><br><span class="mute">Try this piece alone with "One piece at a time" below.</span></div></div>`;
-  const others = (p.cands || []).filter(c => !p.match || c !== p.match.c).slice(0, 4);
-  if (others.length) html += `<details><summary>Other possible matches</summary>${others.map(c => { const m = lookup(c.id);
-    return `<div class="row"><span>${esc(c.name || c.id)} <span class="tag">${esc(c.id)}</span></span>${m.hits.length ? `<button class="alt" data-alt="${esc(c.id)}">This one: bag ${esc([...new Set(m.hits.map(h => h.bag))].join(', '))}</button>` : '<span class="tag">not in set</span>'}</div>`; }).join('')}</details>`;
-  $('pileDetail').innerHTML = html;
+    html += `<b>${esc(c.name || c.id)}</b><br><span class="mute">${esc(c.id)}</span></span><button class="alt x" data-close aria-label="Close">×</button></div>`;
+    const open = p.match.hits.filter(h => (done[h.i] || 0) < h.qty), list = (open.length ? open : p.match.hits).slice(0, 4);
+    html += list.map(h => { const left = Math.max(h.qty - (done[h.i] || 0), 0);
+      return `<button data-put="${h.i}" style="background:${bagColor(h.bag)};color:#fff">Put in bag ${esc(h.bag)}${h.color ? ' · ' + esc(h.color) : ''}<br><small>${left} still to sort</small></button>`; }).join('');
+  } else {
+    html += `<b>${p.state === 'wait' || p.state === 'new' ? 'Identifying…' : 'Not in this set, or unclear'}</b></span><button class="alt x" data-close aria-label="Close">×</button></div>`;
+  }
+  const more = (p.cands || []).some(c => c !== (p.match && p.match.c) && lookup(c.id).hits.length);
+  html += `<div class="two">${more ? '<button class="alt" data-next>Wrong piece</button>' : ''}<button class="alt" data-hide>Ignore it</button></div>`;
+  pop.innerHTML = html; pop.hidden = false; placePop(); drawPile();
 }
-
-$('showAll').addEventListener('change', e => { showAll = e.target.checked; drawPile(); });
+$('pop').addEventListener('click', e => {
+  const t = e.target.closest('button'); if (!t || !popP) return; const p = popP;
+  if (t.dataset.close != null) { closePop(); drawPile(); return; }
+  if (t.dataset.put != null) { const i = +t.dataset.put; done[i] = Math.min(rows[i].qty, (done[i] || 0) + 1); store.set('done', done); p.sorted = true; renderBags(); closePop(); drawPile(); return; }
+  if (t.dataset.hide != null) { p.ignored = true; closePop(); drawPile(); return; }
+  if (t.dataset.next != null) { // try the next likely match that is in this set
+    const c0 = p.match && p.match.c, rest = p.cands.filter(c => c !== c0);
+    p.cands = c0 ? [...rest, c0] : rest; decide(p); openPop(p);
+  }
+});
 $('pileCanvas').addEventListener('click', e => {
   const r = e.target.getBoundingClientRect(), x = (e.clientX - r.left) / r.width, y = (e.clientY - r.top) / r.height, m = 0.03;
-  const k = pieces.findIndex(p => x > p.x - m && x < p.x + p.w + m && y > p.y - m - 0.05 && y < p.y + p.h + m);
-  if (k >= 0 || !src || live || scanning) { showPiece(k); return; }
-  // Tapped a spot with no label: treat it as a missed piece and identify a square around the tap.
+  const vis = p => !p.ignored && (showAll || p.match || p.sorted);
+  const hits = pieces.filter(p => vis(p) && x > p.x - m && x < p.x + p.w + m && y > p.y - m - 0.06 && y < p.y + p.h + m);
+  if (hits.length) { // nearest centre wins when boxes overlap
+    hits.sort((a, b) => Math.hypot(a.x + a.w / 2 - x, a.y + a.h / 2 - y) - Math.hypot(b.x + b.w / 2 - x, b.y + b.h / 2 - y));
+    openPop(hits[0]); return;
+  }
+  if (popP) { closePop(); drawPile(); return; }
+  if (!src || live || scanning) return;
+  // Still photo, tapped a spot with no label: treat it as a missed piece and identify a square around the tap.
   const sizes = pieces.map(p => Math.max(p.w * src.width, p.h * src.height)).sort((a, b) => a - b);
   const side = (sizes.length ? sizes[sizes.length >> 1] * 1.4 : src.width * 0.12);
   const w = side / src.width, h = side / src.height;
   const p = { x: Math.max(0, x - w / 2), y: Math.max(0, y - h / 2), w, h, rgb: [128, 128, 128], state: 'wait', added: true };
-  pieces.push(p); drawPile(); identifyOne(p, pieces.length - 1);
-});
-$('pileDetail').addEventListener('click', e => {
-  const t = e.target.closest('button'); if (!t) return; const p = pieces[sel];
-  if (t.dataset.put != null) { const i = +t.dataset.put; done[i] = Math.min(rows[i].qty, (done[i] || 0) + 1); store.set('done', done); p.sorted = true; renderBags(); showPiece(-1); }
-  if (t.dataset.alt) { const c = p.cands.find(c => c.id === t.dataset.alt); p.cands = [c, ...p.cands.filter(x => x !== c)]; decide(p); showPiece(sel); }
+  pieces.push(p); openPop(p); identifyOne(p);
 });
 $('pilePhoto').addEventListener('change', async e => {
   const f = e.target.files[0]; e.target.value = ''; if (!f) return;
@@ -656,9 +690,9 @@ function liveLoop(){
   loopT = setTimeout(liveLoop, 90);
 }
 function setLive(on){
-  live = on; clearTimeout(loopT); const c = $('pileCanvas');
+  closePop(); live = on; clearTimeout(loopT); const c = $('pileCanvas');
   if (on) { $('video').hidden = false; c.hidden = false; Object.assign(c.style, { position: 'absolute', inset: '0', width: '100%', height: '100%' });
-    $('scanBtn').hidden = false; $('scanBtn').textContent = 'Freeze to tap pieces'; $('camBtn').textContent = 'Stop camera'; liveLoop(); }
+    $('scanBtn').hidden = false; $('scanBtn').textContent = 'Freeze picture'; $('camBtn').textContent = 'Stop camera'; liveLoop(); }
   else { c.style.position = ''; c.style.inset = ''; c.style.height = ''; }
 }
 function stopCam(){ setLive(false); if (stream) stream.getTracks().forEach(t => t.stop()); stream = null;
@@ -676,7 +710,7 @@ $('camBtn').addEventListener('click', async () => {
       : 'The camera could not start (' + err.name + '). Use "Use a photo" instead.'; }
 });
 $('scanBtn').addEventListener('click', () => {
-  if (!live) return;
+  if (!live) return; closePop();
   const f = grabFrame(), c = document.createElement('canvas'); c.width = f.width; c.height = f.height; c.getContext('2d').drawImage(f, 0, 0); src = c;
   setLive(false); $('video').hidden = true; $('scanBtn').hidden = true; $('camBtn').textContent = 'Back to live camera'; drawPile();
 });
