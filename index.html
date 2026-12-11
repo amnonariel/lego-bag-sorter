@@ -51,11 +51,17 @@ details summary{cursor:pointer;font-weight:600}
 @keyframes r{to{transform:rotate(1turn)}}@media(prefers-reduced-motion:reduce){.spin{animation:none}}
 .stage{position:relative;border-radius:14px;overflow:hidden;background:#222}
 .stage video,.stage canvas{display:block;width:100%;height:auto}
-.pop{position:absolute;z-index:3;width:min(230px,72%);background:var(--panel);color:var(--ink);border-radius:14px;padding:10px;box-shadow:0 6px 24px rgba(0,0,0,.35);display:grid;gap:6px}
+.pop{position:absolute;z-index:3;width:min(290px,86%);background:var(--panel);color:var(--ink);border-radius:14px;padding:10px;box-shadow:0 6px 24px rgba(0,0,0,.35);display:grid;gap:6px;overflow:auto;overscroll-behavior:contain}
 .pop button{min-height:44px;padding:6px 10px;font-size:15px;width:100%}
 .pop .ptop{display:flex;gap:8px;align-items:center;font-size:14px;line-height:1.25}
 .pop .ptop img{width:40px;height:40px;object-fit:contain;background:#fff;border-radius:6px;flex:none}
 .pop .ptop span{flex:1}
+.pop .pics{display:grid;grid-template-columns:1fr 1fr;gap:6px}
+.pop .pics figure{margin:0;text-align:center;font-size:12px;color:var(--mute)}
+.pop .pics img{display:block;width:100%;height:80px;object-fit:contain;background:#fff;border-radius:8px;margin-bottom:2px}
+.pop .desc{font-size:14px;line-height:1.3;margin:0}
+.pop button img{width:30px;height:30px;object-fit:contain;background:#fff;border-radius:5px;vertical-align:middle;margin-inline-end:6px;float:left}
+.refimg{display:block;width:120px;height:120px;object-fit:contain;background:#fff;border-radius:12px;margin:0 auto 8px}
 .pop .x{width:36px;min-height:36px;padding:0;flex:none}
 .pop .two{display:grid;grid-template-columns:1fr 1fr;gap:6px}
 .chip{display:inline-flex;align-items:center;gap:6px;font-weight:700;padding:4px 10px;border-radius:99px;color:#fff;font-size:14px}
@@ -248,9 +254,10 @@ function showMatches(candidates, note){
   if (best) {
     const bagsFor = [...new Set(best.hits.map(h => h.bag))].sort(bagOrder);
     const open = best.hits.filter(h => (done[h.i] || 0) < h.qty);
-    html += `<div class="answer"><p>${esc(best.c.name || best.c.id)} <span class="tag">${esc(best.c.id)}</span>${best.c.score != null ? ` <span class="tag">${Math.round(best.c.score * 100)}% sure</span>` : ''}</p>
+    html += `<div class="answer">${refImg(best.hits[0].part, best.hits.length === 1 || new Set(best.hits.map(h => h.color)).size === 1 ? best.hits[0].color : '', best.c.img, 'refimg')}<p>${esc(best.c.name || best.c.id)} <span class="tag">${esc(best.c.id)}</span>${best.c.score != null ? ` <span class="tag">${Math.round(best.c.score * 100)}% sure</span>` : ''}</p>
       <p style="font-weight:600">${bagsFor.length > 1 ? 'This part is in more than one bag. Check the colour:' : 'Put it in'}</p>
       ${bagsFor.map(b => `<div class="bagnum"><small>bag</small>${esc(b)}</div>`).join('')}
+      <p class="mute">${esc(describe(best.c, best.hits))}</p>
       ${!best.exact ? `<p class="mute">Close match: the list says ${esc(best.hits[0].part)}, the photo looks like ${esc(best.c.id)}. Usually the same piece.</p>` : ''}
       ${open.length === 0 ? '<p class="err">All of these are already sorted. This may be a spare or from another set.</p>' : ''}</div>
       ${hitRows(best.hits)}`;
@@ -326,6 +333,24 @@ $('load').addEventListener('click', () => useList($('csv').value, $('setName').v
 $('sample').addEventListener('click', () => { $('csv').value = SAMPLE; $('setName').value = 'Sample set (made up)'; useList(SAMPLE, 'Sample set (made up)'); });
 // BrickLink colour numbers to names (from BrickLink's colour guide).
 const BLCOL = {"1":"White","2":"Tan","3":"Yellow","4":"Orange","5":"Red","6":"Green","7":"Blue","8":"Brown","9":"Light Gray","10":"Dark Gray","11":"Black","12":"Trans-Clear","13":"Trans-Brown","14":"Trans-Dark Blue","15":"Trans-Light Blue","16":"Trans-Neon Green","17":"Trans-Red","18":"Trans-Neon Orange","19":"Trans-Yellow","20":"Trans-Green","21":"Chrome Gold","22":"Chrome Silver","23":"Pink","24":"Purple","25":"Salmon","26":"Light Salmon","27":"Rust","28":"Nougat","29":"Earth Orange","31":"Medium Orange","32":"Light Orange","33":"Light Yellow","34":"Lime","35":"Light Lime","36":"Bright Green","37":"Medium Green","38":"Light Green","39":"Dark Turquoise","40":"Light Turquoise","41":"Aqua","42":"Medium Blue","43":"Violet","44":"Light Violet","46":"Glow In Dark Opaque","47":"Dark Pink","48":"Sand Green","49":"Very Light Gray","50":"Trans-Dark Pink","51":"Trans-Purple","52":"Chrome Blue","54":"Sand Purple","55":"Sand Blue","56":"Rose Pink","57":"Chrome Antique Brass","58":"Sand Red","59":"Dark Red","60":"Milky White","61":"Pearl Light Gold","62":"Light Blue","63":"Dark Blue","64":"Chrome Green","65":"Metallic Gold","66":"Pearl Light Gray","67":"Metallic Silver","68":"Dark Orange","69":"Dark Tan","70":"Metallic Green","71":"Magenta","72":"Maersk Blue","73":"Medium Violet","74":"Trans-Medium Blue","76":"Medium Lime","77":"Pearl Dark Gray","78":"Pearl Sand Blue","80":"Dark Green","81":"Flat Dark Gold","82":"Chrome Pink","83":"Pearl White","84":"Copper","85":"Dark Bluish Gray","86":"Light Bluish Gray","87":"Sky Blue","88":"Reddish Brown","89":"Dark Purple","90":"Light Nougat","91":"Light Brown","93":"Light Purple","94":"Medium Dark Pink","95":"Flat Silver","96":"Very Light Orange","97":"Royal Blue","98":"Trans-Orange","99":"Very Light Bluish Gray","100":"Glitter Trans-Dark Pink","101":"Glitter Trans-Clear","102":"Glitter Trans-Purple","103":"Bright Light Yellow","104":"Bright Pink","105":"Bright Light Blue","106":"Fabuland Brown","107":"Trans-Pink","108":"Trans-Bright Green","109":"Dark Royal Blue","110":"Bright Light Orange","111":"Speckle Silver","113":"Trans-Aqua","114":"Trans-Light Purple","115":"Pearl Gold","116":"Speckle Copper","118":"Glow In Dark Trans","119":"Pearl Very Light Gray","120":"Dark Brown","121":"Trans-Neon Yellow","122":"Chrome Black","123":"Mx White","124":"Mx Light Bluish Gray","125":"Mx Light Gray","126":"Mx Charcoal Gray","127":"Mx Tile Gray","128":"Mx Black","129":"Mx Red","130":"Mx Pink Red","131":"Mx Tile Brown","132":"Mx Brown","133":"Mx Buff","134":"Mx Terracotta","135":"Mx Orange","136":"Mx Light Orange","137":"Mx Light Yellow","138":"Mx Ochre Yellow","139":"Mx Lemon","140":"Mx Olive Green","141":"Mx Pastel Green","142":"Mx Aqua Green","143":"Mx Tile Blue","144":"Mx Medium Blue","145":"Mx Pastel Blue","146":"Mx Teal Blue","147":"Mx Violet","148":"Mx Pink","149":"Mx Clear","150":"Medium Nougat","151":"Speckle Gold","152":"Light Aqua","153":"Dark Azure","154":"Lavender","155":"Olive Green","156":"Medium Azure","157":"Medium Lavender","158":"Yellowish Green","159":"Glow In Dark White","160":"Fabuland Orange","161":"Dark Yellow","162":"Glitter Trans-Light Blue","163":"Glitter Trans-Neon Green","164":"Trans-Light Orange","165":"Neon Orange","166":"Neon Green","167":"Reddish Orange","168":"Umber","169":"Sienna","170":"Satin Trans-Yellow","171":"Lemon","172":"Warm Yellowish Orange","173":"Ochre Yellow","174":"Blue Violet","175":"Warm Pink","176":"Mx Foil Black","210":"Mx Foil Dark Gray","211":"Mx Foil Light Gray","212":"Mx Foil Dark Green","213":"Mx Foil Light Green","214":"Mx Foil Dark Blue","215":"Mx Foil Light Blue","216":"Mx Foil Violet","217":"Mx Foil Red","218":"Mx Foil Yellow","219":"Mx Foil Orange","220":"Coral","221":"Trans-Light Green","222":"Glitter Trans-Orange","223":"Satin Trans-Light Blue","224":"Satin Trans-Dark Pink","225":"Dark Nougat","226":"Trans-Light Bright Green","227":"Clikits Lavender","228":"Satin Trans-Clear","229":"Satin Trans-Brown","230":"Satin Trans-Purple","231":"Dark Salmon","232":"Satin Trans-Dark Blue","233":"Satin Trans-Bright Green","234":"Trans-Medium Purple","235":"Reddish Gold","236":"Neon Yellow","237":"Bionicle Copper","238":"Bionicle Gold","239":"Bionicle Silver","240":"Medium Brown","241":"Medium Tan","242":"Dark Olive Green","243":"Pearl Sand Purple","244":"Pearl Black","245":"Lilac","246":"Light Lilac","247":"Little Robots Blue","248":"Fabuland Lime","249":"Reddish Copper","250":"Metallic Copper","251":"Trans-Black","252":"Pearl Red","253":"Pearl Green","254":"Pearl Blue","255":"Pearl Brown"};
+// Clean reference picture of a part in a given colour (BrickLink catalogue image), falling back to the
+// recognition service's own picture (any colour), then to nothing.
+const BLID = Object.fromEntries(Object.entries(BLCOL).map(([id, n]) => [n.toLowerCase(), id]));
+function refImg(part, colour, fallback, cls){
+  const id = BLID[String(colour || '').toLowerCase()];
+  const first = part && id ? `https://img.bricklink.com/ItemImage/PN/${id}/${encodeURIComponent(part)}.png` : (fallback || '');
+  if (!first) return '';
+  const fb = fallback && fallback !== first ? fallback : '';
+  return `<img${cls ? ` class="${cls}"` : ''} src="${esc(first)}" alt="" loading="lazy" referrerpolicy="no-referrer" data-fb="${esc(fb)}" onerror="if(this.dataset.fb){this.src=this.dataset.fb;this.dataset.fb=''}else this.style.visibility='hidden'">`;
+}
+// One-sentence plain description of a matched piece, e.g. "Red Plate 1 x 2 (part 3023). Goes in bag 2."
+function describe(c, hits){
+  const bags = [...new Set(hits.map(h => h.bag))].sort(bagOrder), cols = [...new Set(hits.map(h => h.color).filter(Boolean))];
+  const name = c.name || ('part ' + c.id);
+  let t = `${cols.length === 1 ? cols[0] + ' ' : ''}${name} (part ${c.id}).`;
+  t += bags.length === 1 ? ` Goes in bag ${bags[0]}.` : cols.length > 1 ? ` Could be bag ${bags.slice(0, -1).join(', ')} or ${bags[bags.length - 1]}: check the colour.` : ` The same piece is in bags ${bags.join(' and ')}, either is fine.`;
+  return t;
+}
 // BrickStore (.bsx) and BrickLink XML exports hold one bag each. Guess: the bag number is in the file name.
 function bagFromName(name, n){
   const m = name.match(/bag[\s_-]*(\d+)/i) || name.replace(/\.\w+$/, '').match(/(\d+)(?!.*\d)/);
@@ -587,7 +612,9 @@ function closePop(){ popP = null; sel = -1; $('pop').hidden = true; }
 function placePop(){
   const pop = $('pop'); if (!popP) return;
   if (!pieces.includes(popP) || (live && popP.missed > 6)) { closePop(); return; }
-  const st = $('stage').getBoundingClientRect(), cw = st.width, ch = st.height, pw = pop.offsetWidth, ph = pop.offsetHeight;
+  const st = $('stage').getBoundingClientRect(), cw = st.width, ch = st.height;
+  pop.style.maxHeight = Math.max(120, ch - 12) + 'px'; // stays inside the picture; scrolls if taller
+  const pw = pop.offsetWidth, ph = pop.offsetHeight;
   const cx = (popP.x + popP.w / 2) * cw, below = (popP.y + popP.h) * ch + 10, above = popP.y * ch - ph - 10;
   let left = Math.min(Math.max(6, cx - pw / 2), cw - pw - 6);
   let top = below + ph < ch - 6 ? below : above > 6 ? above : Math.max(6, ch - ph - 6);
@@ -595,15 +622,19 @@ function placePop(){
 }
 function openPop(p){
   popP = p; sel = pieces.indexOf(p); const pop = $('pop');
-  let html = `<div class="ptop">${p.thumb ? `<img src="${p.thumb}" alt="">` : ''}<span>`;
+  let html;
   if (p.match) {
-    const c = p.match.c;
-    html += `<b>${esc(c.name || c.id)}</b><br><span class="mute">${esc(c.id)}</span></span><button class="alt x" data-close aria-label="Close">×</button></div>`;
+    const c = p.match.c, row = p.row || p.match.hits[0];
+    html = `<div class="ptop"><span><b>${esc(c.name || c.id)}</b></span><button class="alt x" data-close aria-label="Close">×</button></div>
+      <div class="pics"><figure>${p.thumb ? `<img src="${p.thumb}" alt="Your photo">` : ''}Your photo</figure>
+      <figure>${refImg(row.part, row.color, c.img) || '<img alt="">'}Looks like</figure></div>
+      <p class="desc">${esc(describe(c, p.match.hits))}</p>`;
     const open = p.match.hits.filter(h => (done[h.i] || 0) < h.qty), list = (open.length ? open : p.match.hits).slice(0, 4);
+    const multi = new Set(list.map(h => h.color)).size > 1;
     html += list.map(h => { const left = Math.max(h.qty - (done[h.i] || 0), 0);
-      return `<button data-put="${h.i}" style="background:${bagColor(h.bag)};color:#fff">Put in bag ${esc(h.bag)}${h.color ? ' · ' + esc(h.color) : ''}<br><small>${left} still to sort</small></button>`; }).join('');
+      return `<button data-put="${h.i}" style="background:${bagColor(h.bag)};color:#fff">${multi ? refImg(h.part, h.color, '') : ''}Put in bag ${esc(h.bag)}${h.color ? ' · ' + esc(h.color) : ''}<br><small>${left} still to sort</small></button>`; }).join('');
   } else {
-    html += `<b>${p.state === 'wait' || p.state === 'new' ? 'Identifying…' : 'Not in this set, or unclear'}</b></span><button class="alt x" data-close aria-label="Close">×</button></div>`;
+    html = `<div class="ptop">${p.thumb ? `<img src="${p.thumb}" alt="">` : ''}<span><b>${p.state === 'wait' || p.state === 'new' ? 'Identifying…' : 'Not in this set, or unclear'}</b></span><button class="alt x" data-close aria-label="Close">×</button></div>`;
   }
   const more = (p.cands || []).some(c => c !== (p.match && p.match.c) && lookup(c.id).hits.length);
   html += `<div class="two">${more ? '<button class="alt" data-next>Wrong piece</button>' : ''}<button class="alt" data-hide>Ignore it</button></div>`;
