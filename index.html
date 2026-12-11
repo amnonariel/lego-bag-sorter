@@ -78,6 +78,14 @@ body.viewing{overflow:hidden}
 .refimg{display:block;width:120px;height:120px;object-fit:contain;background:#fff;border-radius:12px;margin:0 auto 8px}
 .pop .x{width:36px;min-height:36px;padding:0;flex:none}
 .pop .two{display:grid;grid-template-columns:1fr 1fr;gap:6px}
+.bag{cursor:pointer}.bag:hover{outline:2px solid var(--ink)}
+.sheet{position:fixed;inset:0;z-index:60;background:rgba(0,0,0,.55);display:flex;align-items:flex-end;justify-content:center}
+.sheetIn{background:var(--panel);color:var(--ink);width:min(760px,100%);max-height:88dvh;overflow:auto;overscroll-behavior:contain;border-radius:18px 18px 0 0;padding:14px 16px calc(16px + env(safe-area-inset-bottom))}
+.shTop{display:flex;justify-content:space-between;gap:10px;align-items:flex-start;position:sticky;top:-14px;background:var(--panel);padding:4px 0 6px;z-index:1}
+.prow{display:grid;grid-template-columns:56px minmax(0,1fr) auto;gap:10px;align-items:center;padding:8px 0;border-top:1px solid var(--line)}
+.prow img{width:56px;height:56px;object-fit:contain;background:#fff;border-radius:8px}
+.prow.full{opacity:.55}
+.prow .ctr span{min-width:54px;text-align:center;font-weight:600;white-space:nowrap}
 .chip{display:inline-flex;align-items:center;gap:6px;font-weight:700;padding:4px 10px;border-radius:99px;color:#fff;font-size:14px}
 @media(max-width:600px){.bagnum{min-width:96px;height:96px;font-size:50px}}
 </style>
@@ -96,6 +104,15 @@ body.viewing{overflow:hidden}
   </div>
   <p id="camErr" class="mute"></p>
 </section>
+
+<!-- What is in one bag -->
+<div class="sheet" id="bagSheet" hidden>
+  <div class="sheetIn" role="dialog" aria-labelledby="bsTitle">
+    <div class="shTop"><div><h2 id="bsTitle" style="margin:0"></h2><p class="mute" id="bsSub" style="margin:0"></p></div><button class="alt" id="bsClose" aria-label="Close" style="min-width:46px;padding:0">×</button></div>
+    <label class="mute" style="display:flex;gap:6px;align-items:center;margin:6px 0"><input type="checkbox" id="bsHide" style="width:auto;min-height:0"> Hide parts that are fully sorted</label>
+    <div id="bsList"></div>
+  </div>
+</div>
 
 <!-- Full-screen sorting view: picture fills the screen, controls sit on top -->
 <div class="viewer" id="viewer" hidden>
@@ -148,11 +165,11 @@ body.viewing{overflow:hidden}
   </div>
   <p class="mute">Gets the set's full parts list by its number, without bag numbers. The app then tells you whether a piece belongs to the set. Load several sets to sort a mixed pile back into its sets.</p>
   <p class="mute" id="findLinks">Type a set number above to get direct links to its bag list.</p>
-  <p class="mute">If the site gives you one file per bag, open them all with "Open a file" (select several at once, or open more later), then type which bag each file is.</p>
+  <p class="mute">If the site gives you one file per bag, open them all with "Open a file" (to pick several: on Android press and hold the first file, then tap the others; on iPhone tap "Select"; on a computer hold Ctrl or Cmd. You can also add files one by one with "Add more files"), then type which bag each file is.</p>
   <label style="display:block;margin-top:10px">Parts list<textarea id="csv" placeholder="part,colour,bag,qty&#10;3001,Red,1,4&#10;3023,Black,2,6"></textarea></label>
   <div class="row">
     <button class="red" id="load">Use this list</button>
-    <label class="btn alt" style="border:2px solid var(--ink);background:transparent;color:var(--ink)">Open a file<input type="file" id="csvFile" accept=".csv,.txt,.tsv,.bsx,.xml,text/*" multiple hidden></label>
+    <label class="btn alt" style="border:2px solid var(--ink);background:transparent;color:var(--ink)">Open a file<input type="file" id="csvFile" multiple hidden></label>
     <button class="alt" id="sample">Try a sample</button>
   </div>
   <div id="setupMsg"></div>
@@ -259,7 +276,7 @@ function renderBags(){
   rows.forEach((r, i) => { const b = bags[r.bag] ||= { total: 0, done: 0 }; b.total += r.qty; b.done += Math.min(done[i] || 0, r.qty); });
   $('bags').innerHTML = Object.keys(bags).sort(bagOrder).map(k => {
     const b = bags[k], pct = Math.round(100 * b.done / b.total);
-    return `<div class="bag"><span class="mute">${U(1)}</span><b>${esc(k)}</b><span class="mute">${b.done} of ${b.total}</span><div class="meter"><i style="width:${pct}%"></i></div></div>`;
+    return `<div class="bag" role="button" tabindex="0" data-bag="${esc(k)}" aria-label="Show what is in ${U(0)} ${esc(k)}"><span class="mute">${U(1)}</span><b>${esc(k)}</b><span class="mute">${b.done} of ${b.total}</span><div class="meter"><i style="width:${pct}%"></i></div></div>`;
   }).join('');
 }
 
@@ -443,10 +460,15 @@ function renderPending(){
   if (!pending.length) { $('setupMsg').innerHTML = ''; return; }
   $('setupMsg').innerHTML = `<p><b>Which bag is each file?</b> Listed in the order you downloaded them. Check every number, then add them. You can open more files to add to this list.</p>` +
     pending.map((f, i) => `<div class="row"><span style="flex:1 1 180px;overflow-wrap:anywhere">${esc(f.name)} <span class="mute">(${f.n} parts)</span></span><label style="display:flex;gap:6px;align-items:center">Bag <input data-xb="${i}" value="${esc(f.bag)}" inputmode="numeric" style="width:80px"></label><button class="alt" data-xdel="${i}" aria-label="Remove this file" style="min-width:46px;padding:0">×</button></div>`).join('') +
-    `<div class="row"><button class="red" id="xmlAdd">Add ${pending.length} file${pending.length > 1 ? 's' : ''} to the list</button></div>`;
+    `<div class="row"><label class="btn alt" style="border:2px solid var(--ink);background:transparent;color:var(--ink)">Add more files<input type="file" class="moreFiles" multiple hidden></label><button class="red" id="xmlAdd">Add ${pending.length} file${pending.length > 1 ? 's' : ''} to the list</button></div>`;
 }
-$('csvFile').addEventListener('change', async e => {
-  const files = [...e.target.files]; e.target.value = ''; if (!files.length) return;
+$('csvFile').addEventListener('change', e => { const files = [...e.target.files]; e.target.value = ''; addFiles(files); });
+$('setupMsg').addEventListener('change', e => { if (e.target.classList.contains('moreFiles')) { const files = [...e.target.files]; e.target.value = ''; addFiles(files); } });
+// Files can also be dragged onto the set-up card on a computer.
+$('setupCard').addEventListener('dragover', e => e.preventDefault());
+$('setupCard').addEventListener('drop', e => { e.preventDefault(); addFiles([...e.dataTransfer.files]); });
+async function addFiles(files){
+  if (!files.length) return;
   if (!$('setName').value) { $('setName').value = files[0].name.replace(/\.\w+$/, '').replace(/[\s_-]*bag.*$/i, ''); updateLinks(); }
   // A single file that already has a bag column goes straight into the list.
   if (files.length === 1 && !pending.length && !/\.(bsx|xml)$/i.test(files[0].name)) {
@@ -462,7 +484,7 @@ $('csvFile').addEventListener('change', async e => {
     pending.push({ name: f.name, size: f.size, text, bag: m ? m[1] : String(pending.length + 1), n: bagFileLines(text, 0).length });
   }
   renderPending();
-});
+}
 $('setupMsg').addEventListener('input', e => { const i = e.target.dataset.xb; if (i != null) pending[+i].bag = e.target.value.trim(); });
 $('setupMsg').addEventListener('click', e => {
   const del = e.target.closest('[data-xdel]'); if (del) { pending.splice(+del.dataset.xdel, 1); renderPending(); return; }
@@ -652,7 +674,7 @@ function drawPile(){
     : wait ? `Found ${n} pieces. Identifying… ${n - wait} of ${n} done.`
     : `${ok} of ${n} pieces matched to a bag. Tap a piece to put it in its bag. Tap a spot with no label to identify a missed piece. "2/3?" means check the colour. Unidentified pieces are hidden; "Show all" shows them.`;
   const counts = {}; pieces.forEach(p => { if (p.match && !p.sorted) counts[p.row.bag] = (counts[p.row.bag] || 0) + 1; });
-  $('pileLegend').innerHTML = Object.keys(counts).sort(bagOrder).map(b => `<span class="chip" style="background:${bagColor(b)}">${U(1)} ${esc(b)} · ${counts[b]}</span>`).join('');
+  $('pileLegend').innerHTML = Object.keys(counts).sort(bagOrder).map(b => `<span class="chip" role="button" tabindex="0" data-bag="${esc(b)}" style="background:${bagColor(b)};cursor:pointer">${U(1)} ${esc(b)} · ${counts[b]}</span>`).join('');
 }
 
 async function scan(){
@@ -910,6 +932,36 @@ $('voiceSel').addEventListener('change', e => { voice = e.target.value; store.se
   if (voice === 'he') { primeVoice(); pickVoice('he') ? utter('הקול פועל', 'he') : utter('No Hebrew voice on this device, so I will speak English.', 'en'); }
   else if (voice === 'en') { primeVoice(); utter('Voice is on.', 'en'); }
   if (popP) openPop(popP); });
+
+// ---------- What is in one bag ----------
+let sheetBag = null;
+function openBag(b){ sheetBag = b; $('bagSheet').hidden = false; renderBagSheet(); }
+function closeBag(){ sheetBag = null; $('bagSheet').hidden = true; }
+function renderBagSheet(){
+  if (sheetBag == null) return;
+  const list = rows.map((r, i) => ({ ...r, i, got: Math.min(done[i] || 0, r.qty) })).filter(r => r.bag === sheetBag);
+  const total = list.reduce((a, r) => a + r.qty, 0), got = list.reduce((a, r) => a + r.got, 0);
+  $('bsTitle').textContent = `${U(1)} ${sheetBag}`;
+  $('bsSub').textContent = `${got} of ${total} pieces sorted · ${list.filter(r => r.got >= r.qty).length} of ${list.length} kinds of part complete`;
+  const hide = $('bsHide').checked;
+  const shown = list.filter(r => !hide || r.got < r.qty).sort((a, b) => (a.got >= a.qty) - (b.got >= b.qty) || String(a.color).localeCompare(String(b.color)) || String(a.part).localeCompare(String(b.part), undefined, { numeric: true }));
+  $('bsList').innerHTML = shown.length ? shown.map(r => `<div class="prow${r.got >= r.qty ? ' full' : ''}">
+      ${refImg(r.part, r.color, '') || '<span></span>'}
+      <div><b>${esc(r.name || r.part)}</b><br><span class="mute">${[r.name ? esc(r.part) : '', esc(r.color || '')].filter(Boolean).join(' · ')}</span></div>
+      <div class="ctr"><button class="alt" data-bsdec="${r.i}" aria-label="One less sorted">−</button><span>${r.got} / ${r.qty}</span><button data-bsinc="${r.i}" aria-label="One more sorted">+</button></div>
+    </div>`).join('') : '<p class="mute">Everything in this bag is sorted.</p>';
+}
+document.addEventListener('click', e => { const t = e.target.closest('[data-bag]'); if (t && !e.target.closest('#bagSheet')) openBag(t.dataset.bag); });
+document.addEventListener('keydown', e => { const t = e.target.closest && e.target.closest('[data-bag]'); if (t && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); openBag(t.dataset.bag); } if (e.key === 'Escape' && sheetBag != null) { e.stopImmediatePropagation(); closeBag(); } }, true);
+$('bsClose').addEventListener('click', closeBag);
+$('bagSheet').addEventListener('click', e => {
+  if (e.target.id === 'bagSheet') { closeBag(); return; }
+  const t = e.target.closest('button'); if (!t) return;
+  const i = t.dataset.bsinc ?? t.dataset.bsdec; if (i == null) return;
+  done[i] = Math.max(0, Math.min(rows[i].qty, (done[i] || 0) + (t.dataset.bsinc != null ? 1 : -1)));
+  store.set('done', done); renderBags(); renderBagSheet(); if (!$('viewer').hidden) drawPile();
+});
+$('bsHide').addEventListener('change', renderBagSheet);
 
 window.__lbs = { parseList, lookup, base, showMatches, segment, announce };
 }
