@@ -70,6 +70,7 @@ details summary{cursor:pointer;font-weight:600}
   <div class="row">
     <button class="red" id="camBtn">Start camera</button>
     <button class="alt" id="scanBtn" hidden>Freeze to tap pieces</button>
+    <label class="mute" style="display:flex;gap:6px;align-items:center;flex:1 1 100%"><input type="checkbox" id="showAll" style="width:auto;min-height:0"> Also show pieces that are not identified</label>
     <label class="btn alt" style="border:2px solid var(--ink);background:transparent;color:var(--ink)">Use a photo<input type="file" id="pilePhoto" accept="image/*" capture="environment" hidden></label>
   </div>
   <p id="pileMsg" class="mute"></p>
@@ -421,7 +422,7 @@ const hex = h => [0, 2, 4].map(i => parseInt(h.slice(i, i + 2), 16));
 const colRGB = name => { const k = String(name || '').toLowerCase().trim(); return LEGO[k] ? hex(LEGO[k]) : null; };
 const cdist = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]);
 
-let pieces = [], src = null, stream = null, live = false, scanning = false, sel = -1;
+let showAll = false, pieces = [], src = null, stream = null, live = false, scanning = false, sel = -1;
 
 function segment(cv){
   const W = cv.width, H = cv.height, d = cv.getContext('2d').getImageData(0, 0, W, H).data, N = W * H;
@@ -498,7 +499,7 @@ async function askBrickognize(blob){
 // Choose the bag: first candidate that is in the set, then the row with pieces still to sort, nearest in colour.
 function decide(p){
   p.match = null;
-  for (const c of p.cands || []) { const m = lookup(c.id); if (m.hits.length) { p.match = { c, hits: m.hits }; break; } }
+  for (const c of p.cands || []) { if (c.score != null && c.score < 0.25) continue; const m = lookup(c.id); if (m.hits.length) { p.match = { c, hits: m.hits }; break; } }
   if (!p.match) return;
   const open = p.match.hits.filter(h => (done[h.i] || 0) < h.qty), pool = open.length ? open : p.match.hits;
   const scored = pool.map(h => ({ h, d: colRGB(h.color) ? cdist(colRGB(h.color), p.rgb) : 999 })).sort((a, b) => a.d - b.d);
@@ -519,6 +520,11 @@ function drawPile(){
   pieces.forEach((p, k) => {
     const x = p.x * W, y = p.y * H, w = p.w * W, h = p.h * H;
     const busy = p.state === 'wait' || p.state === 'new';
+    if (overlay && p.missed > 2) return; // lost from view: hide its box, keep its answer a moment in case it comes back
+    if (!showAll && !p.sorted && !p.match && k !== sel) {
+      if (busy && p.seen !== 1) { ctx.globalAlpha = 0.55; ctx.fillStyle = '#fff'; ctx.beginPath(); ctx.arc(x + w / 2, y + h / 2, fs / 5, 0, 7); ctx.fill(); ctx.globalAlpha = 1; }
+      return;
+    }
     const col = p.sorted ? '#888' : busy ? '#fff' : p.match ? bagColor(p.row.bag) : '#666';
     ctx.lineWidth = k === sel ? fs / 4 : fs / 8; ctx.strokeStyle = col; ctx.globalAlpha = p.sorted ? 0.5 : 1;
     ctx.strokeRect(x - 4, y - 4, w + 8, h + 8);
@@ -532,7 +538,7 @@ function drawPile(){
   const n = pieces.length, ok = pieces.filter(p => p.match).length, wait = pieces.filter(p => p.state === 'wait').length;
   $('pileMsg').textContent = overlay ? (n ? `Live: ${n} pieces in view, ${ok} matched to a bag. Hold the phone still for a moment so new pieces get identified.` : 'Live: point the camera at pieces on a plain surface.') : !n ? (src ? 'No pieces found. Use a plain surface that contrasts with the pieces, and leave gaps between them.' : '')
     : wait ? `Found ${n} pieces. Identifying… ${n - wait} of ${n} done.`
-    : `${ok} of ${n} pieces matched to a bag. Tap a piece for details, or to mark it sorted. Tap a piece with no label to identify it. "?" means not in this set or unclear; "2/3?" means check the colour.`;
+    : `${ok} of ${n} pieces matched to a bag. Tap a piece for details, or to mark it sorted. Tap a piece with no label to identify it. "2/3?" means check the colour. Unidentified pieces are hidden unless you tick the box above.`;
   const counts = {}; pieces.forEach(p => { if (p.match && !p.sorted) counts[p.row.bag] = (counts[p.row.bag] || 0) + 1; });
   $('pileLegend').innerHTML = Object.keys(counts).sort(bagOrder).map(b => `<span class="chip" style="background:${bagColor(b)}">Bag ${esc(b)} · ${counts[b]}</span>`).join('');
 }
@@ -579,6 +585,7 @@ function showPiece(k){
   $('pileDetail').innerHTML = html;
 }
 
+$('showAll').addEventListener('change', e => { showAll = e.target.checked; drawPile(); });
 $('pileCanvas').addEventListener('click', e => {
   const r = e.target.getBoundingClientRect(), x = (e.clientX - r.left) / r.width, y = (e.clientY - r.top) / r.height, m = 0.03;
   const k = pieces.findIndex(p => x > p.x - m && x < p.x + p.w + m && y > p.y - m - 0.05 && y < p.y + p.h + m);
@@ -642,7 +649,9 @@ function liveLoop(){
     const k = Math.min(1, 320 / Math.max(v.videoWidth, v.videoHeight));
     smallCanvas.width = Math.round(v.videoWidth * k); smallCanvas.height = Math.round(v.videoHeight * k);
     smallCanvas.getContext('2d').drawImage(v, 0, 0, smallCanvas.width, smallCanvas.height);
-    track(segment(smallCanvas)); pump(); drawPile();
+    // live view: ignore specks and anything cut off by the edge of the picture
+    const N = smallCanvas.width * smallCanvas.height, e = 0.01;
+    track(segment(smallCanvas).filter(d => d.area >= N * 0.0015 && d.x > e && d.y > e && d.x + d.w < 1 - e && d.y + d.h < 1 - e)); pump(); drawPile();
   }
   loopT = setTimeout(liveLoop, 90);
 }
