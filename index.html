@@ -78,6 +78,7 @@ details summary{cursor:pointer;font-weight:600}
   <div class="row">
     <button class="red" id="camBtn">Start camera</button>
     <button class="alt" id="scanBtn" hidden>Freeze picture</button>
+    <label class="mute" style="display:flex;gap:6px;align-items:center">Voice<select id="voiceSel" style="width:auto"><option value="he">עברית</option><option value="en">English</option><option value="off">Off</option></select></label>
     <label class="mute" style="display:flex;gap:6px;align-items:center;flex:1 1 100%"><input type="checkbox" id="showAll" style="width:auto;min-height:0"> Also show pieces that are not identified</label>
     <label class="btn alt" style="border:2px solid var(--ink);background:transparent;color:var(--ink)">Use a photo<input type="file" id="pilePhoto" accept="image/*" capture="environment" hidden></label>
   </div>
@@ -582,8 +583,8 @@ async function identifyOne(p){
   drawPile(); if (popP === p) openPop(p);
 }
 // ---------- Popup next to a tapped piece (works on the live video too) ----------
-let popP = null;
-function closePop(){ popP = null; sel = -1; $('pop').hidden = true; }
+let popP = null, popSaid = null;
+function closePop(){ popP = null; popSaid = null; sel = -1; $('pop').hidden = true; }
 function placePop(){
   const pop = $('pop'); if (!popP) return;
   if (!pieces.includes(popP) || (live && popP.missed > 6)) { closePop(); return; }
@@ -607,11 +608,14 @@ function openPop(p){
   }
   const more = (p.cands || []).some(c => c !== (p.match && p.match.c) && lookup(c.id).hits.length);
   html += `<div class="two">${more ? '<button class="alt" data-next>Wrong piece</button>' : ''}<button class="alt" data-hide>Ignore it</button></div>`;
+  if (voice !== 'off') html = html.replace('<button class="alt x" data-close', '<button class="alt x" data-say aria-label="Say it again">🔊</button><button class="alt x" data-close');
   pop.innerHTML = html; pop.hidden = false; placePop(); drawPile();
+  if (popSaid !== p || p.saidState !== p.state + (p.match && p.match.c.id)) { popSaid = p; p.saidState = p.state + (p.match && p.match.c.id); announce(p); }
 }
 $('pop').addEventListener('click', e => {
   const t = e.target.closest('button'); if (!t || !popP) return; const p = popP;
   if (t.dataset.close != null) { closePop(); drawPile(); return; }
+  if (t.dataset.say != null) { announce(p); return; }
   if (t.dataset.put != null) { const i = +t.dataset.put; done[i] = Math.min(rows[i].qty, (done[i] || 0) + 1); store.set('done', done); p.sorted = true; renderBags(); closePop(); drawPile(); return; }
   if (t.dataset.hide != null) { p.ignored = true; closePop(); drawPile(); return; }
   if (t.dataset.next != null) { // try the next likely match that is in this set
@@ -671,7 +675,7 @@ function pump(){
     if (inflight >= 3) break;
     if (t.state !== 'new' || t.seen < 4 || t.missed) continue;
     t.state = 'wait'; inflight++; src = grabFrame();
-    cropBlob(t).then(async ({ blob, url }) => { t.thumb = url; t.cands = await askBrickognize(blob); t.state = 'ok'; decide(t); })
+    cropBlob(t).then(async ({ blob, url }) => { t.thumb = url; t.cands = await askBrickognize(blob); t.state = 'ok'; decide(t); if (t.match && live) announce(t, true); })
       .catch(e => { t.state = 'err'; t.err = e.message; setTimeout(() => { if (t.state === 'err') t.state = 'new'; }, 4000); })
       .finally(() => { inflight--; });
   }
@@ -700,6 +704,7 @@ function stopCam(){ setLive(false); if (stream) stream.getTracks().forEach(t => 
 $('camBtn').addEventListener('click', async () => {
   if (stream && !live) { pieces = pieces.filter(t => !t.added); setLive(true); return; } // back from a frozen view
   if (stream) { stopCam(); return; }
+  primeVoice();
   try {
     stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment', width: { ideal: 1280 }, height: { ideal: 720 } }, audio: false });
     const v = $('video'); v.srcObject = stream; v.hidden = false; await v.play();
@@ -715,7 +720,68 @@ $('scanBtn').addEventListener('click', () => {
   setLive(false); $('video').hidden = true; $('scanBtn').hidden = true; $('camBtn').textContent = 'Back to live camera'; drawPile();
 });
 
-window.__lbs = { parseList, lookup, base, showMatches, segment };
+// ---------- Voice: say the piece, its colour and its bag ----------
+// Piece names come from Brickognize in English, so they are read by an English voice; the rest is in Hebrew or English.
+let voice = store.get('voice', 'he');
+const tts = window.speechSynthesis;
+const HE_COL = { 'Black':'שחור','White':'לבן','Red':'אדום','Blue':'כחול','Yellow':'צהוב','Green':'ירוק','Orange':'כתום','Brown':'חום',
+  'Tan':"בז'",'Dark Tan':"בז' כהה",'Reddish Brown':'חום אדמדם','Dark Brown':'חום כהה','Light Bluish Gray':'אפור בהיר','Dark Bluish Gray':'אפור כהה',
+  'Light Gray':'אפור בהיר','Dark Gray':'אפור כהה','Dark Red':'אדום כהה','Dark Blue':'כחול כהה','Medium Blue':'כחול בינוני','Medium Azure':'תכלת',
+  'Dark Azure':'תכלת כהה','Light Aqua':'טורקיז בהיר','Dark Turquoise':'טורקיז כהה','Lime':'ירוק ליים','Bright Green':'ירוק בהיר','Dark Green':'ירוק כהה',
+  'Olive Green':'ירוק זית','Sand Green':'ירוק חולי','Purple':'סגול','Dark Purple':'סגול כהה','Medium Lavender':'לבנדר','Lavender':'לבנדר בהיר',
+  'Pink':'ורוד','Bright Pink':'ורוד בוהק','Dark Pink':'ורוד כהה','Magenta':'מג׳נטה','Dark Orange':'כתום כהה','Bright Light Orange':'כתום בהיר',
+  'Bright Light Yellow':'צהוב בהיר','Yellowish Green':'ירוק צהבהב','Pearl Gold':'זהב','Flat Silver':'כסוף','Metallic Silver':'כסוף','Chrome Silver':'כסוף מבריק',
+  'Trans-Clear':'שקוף','Trans-Black':'שקוף כהה','Trans-Red':'אדום שקוף','Trans-Blue':'כחול שקוף','Trans-Light Blue':'תכלת שקוף','Trans-Yellow':'צהוב שקוף',
+  'Trans-Orange':'כתום שקוף','Trans-Green':'ירוק שקוף','Trans-Neon Green':'ירוק זוהר שקוף','Trans-Dark Blue':'כחול כהה שקוף','Trans-Pink':'ורוד שקוף' };
+function pickVoice(lang){
+  const vs = tts ? tts.getVoices() : [];
+  return vs.find(v => v.lang && v.lang.toLowerCase().replace('_', '-').startsWith(lang) && v.localService) || vs.find(v => v.lang && v.lang.toLowerCase().replace('_', '-').startsWith(lang));
+}
+function utter(text, lang){
+  const u = new SpeechSynthesisUtterance(text), v = pickVoice(lang);
+  u.lang = lang === 'he' ? 'he-IL' : 'en-US'; if (v) u.voice = v; u.rate = 1; tts.speak(u);
+}
+// make "Plate 1 x 2" sound like "Plate 1 by 2"
+const sayName = n => String(n || '').replace(/(\d)\s*x\s*(?=\d)/gi, '$1 by ').replace(/\s*\/\s*/g, ', ');
+function announce(p, quiet){
+  if (!tts || voice === 'off') return;
+  if (quiet && (tts.speaking || tts.pending)) return; // live mode: don't pile up announcements
+  tts.cancel();
+  const he = voice === 'he' && pickVoice('he');
+  if (p.state === 'wait' || p.state === 'new') return;
+  if (!p.match) { he ? utter('החלק הזה לא ברשימה של הסט, או שלא זוהה', 'he') : utter('Not in this set, or not clear.', 'en'); return; }
+  const open = p.match.hits.filter(h => (done[h.i] || 0) < h.qty), list = (open.length ? open : p.match.hits);
+  const bags = [...new Set(list.map(h => h.bag))].sort(bagOrder);
+  utter(sayName(p.match.c.name || p.match.c.id), 'en');
+  const col = c => he ? (HE_COL[c] || '') : (c || '');
+  const cols = [...new Set(list.map(h => h.color).filter(Boolean))];
+  let t;
+  if (bags.length > 1 && cols.length <= 1) { // same colour in every bag: colour can't tell them apart
+    const c = cols.length ? col(cols[0]) : '';
+    t = he ? `${c ? c + '. ' : ''}יכול להיות בשקית ${bags.join(' או ')}. כדאי לבדוק בהוראות.` : `${c ? c + '. ' : ''}Could be bag ${bags.join(' or ')}. Check the instructions.`;
+  } else if (bags.length === 1) {
+    const c = cols.length === 1 ? col(cols[0]) : '';
+    t = he ? `${c ? c + '. ' : ''}לשקית ${bags[0]}.` : `${c ? c + '. ' : ''}Bag ${bags[0]}.`;
+  } else {
+    const byBag = bags.map(b => { const c = [...new Set(list.filter(h => h.bag === b).map(h => col(h.color)).filter(Boolean))].join(he ? ' או ' : ' or ');
+      return he ? (c ? `${c} לשקית ${b}` : `שקית ${b}`) : (c ? `${c} goes in bag ${b}` : `bag ${b}`); });
+    t = he ? `יכול להיות בכמה שקיות. ${byBag.join(', ')}.${p.sure ? ` לפי הצבע, כנראה שקית ${p.row.bag}.` : ''}`
+           : `This piece is in ${bags.length} bags. ${byBag.join('; ')}.${p.sure ? ` By its colour, probably bag ${p.row.bag}.` : ''}`;
+  }
+  utter(t, he ? 'he' : 'en');
+}
+function primeVoice(){ // phones only allow speech after a tap, so speak an empty line on the first tap
+  if (tts && voice !== 'off' && !primeVoice.done) { primeVoice.done = true; const u = new SpeechSynthesisUtterance(' '); u.volume = 0; tts.speak(u); }
+}
+if (!tts) $('voiceSel').closest('label').hidden = true;
+else { tts.getVoices(); tts.addEventListener && tts.addEventListener('voiceschanged', () => tts.getVoices()); }
+$('voiceSel').value = voice;
+$('voiceSel').addEventListener('change', e => { voice = e.target.value; store.set('voice', voice); if (tts) tts.cancel();
+  if (voice === 'he') { primeVoice(); pickVoice('he') ? utter('הקול פועל', 'he') : utter('No Hebrew voice on this device, so I will speak English.', 'en'); }
+  else if (voice === 'en') { primeVoice(); utter('Voice is on.', 'en'); }
+  if (popP) openPop(popP); });
+
+window.__lbs = { parseList, lookup, base, showMatches, segment, announce };
 }
 </script>
 </body>
