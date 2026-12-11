@@ -65,6 +65,7 @@ body.viewing{overflow:hidden}
 .pop{position:absolute;z-index:3;width:min(290px,92%);overflow:auto;overscroll-behavior:contain;background:var(--panel);color:var(--ink);border-radius:14px;padding:10px;box-shadow:0 6px 24px rgba(0,0,0,.35);display:grid;gap:6px}
 .vtop select{font:600 15px Rubik,system-ui,sans-serif;min-height:46px;border-radius:12px;border:0;background:rgba(255,255,255,.14);color:#fff;padding:0 8px;width:auto}
 .vtop select option{color:#000}
+.pop button.sec{min-height:36px;font-size:13px;opacity:.85}
 .pop button{min-height:44px;padding:6px 10px;font-size:15px;width:100%}
 .pop .ptop{display:flex;gap:8px;align-items:center;font-size:14px;line-height:1.25}
 .pop .ptop img{width:40px;height:40px;object-fit:contain;background:#fff;border-radius:6px;flex:none}
@@ -558,6 +559,11 @@ async function askBrickognize(blob){
 }
 
 // Choose the bag: first candidate that is in the set, then the row with pieces still to sort, nearest in colour.
+// Rows this piece could be, the one closest to the colour seen in the picture first.
+function options(p){
+  const open = p.match.hits.filter(h => (done[h.i] || 0) < h.qty), pool = open.length ? open : p.match.hits;
+  return pool.map(h => ({ h, d: colRGB(h.color) && p.rgb ? cdist(colRGB(h.color), p.rgb) : 999 })).sort((a, b) => (b.h === p.row) - (a.h === p.row) || a.d - b.d).map(x => x.h);
+}
 function decide(p){
   p.match = null;
   for (const c of p.cands || []) { if (c.score != null && c.score < 0.25) continue; const m = lookup(c.id); if (m.hits.length) { p.match = { c, hits: m.hits }; break; } }
@@ -660,10 +666,11 @@ function openPop(p){
       <div class="pics"><figure>${p.thumb ? `<img src="${p.thumb}" alt="Your photo">` : ''}Your photo</figure>
       <figure>${refImg(row.part, row.color, c.img) || '<img alt="">'}Looks like</figure></div>
       <p class="desc">${esc(describe(c, p.match.hits))}</p>`;
-    const open = p.match.hits.filter(h => (done[h.i] || 0) < h.qty), list = (open.length ? open : p.match.hits).slice(0, 4);
+    const list = options(p).slice(0, 4);
     const multi = new Set(list.map(h => h.color)).size > 1;
-    html += list.map(h => { const left = Math.max(h.qty - (done[h.i] || 0), 0);
-      return `<button data-put="${h.i}" style="background:${bagColor(h.bag)};color:#fff">${multi ? refImg(h.part, h.color, '') : ''}Put in bag ${esc(h.bag)}${h.color ? ' · ' + esc(h.color) : ''}<br><small>${left} still to sort</small></button>`; }).join('');
+    html += list.map((h, k) => { const left = Math.max(h.qty - (done[h.i] || 0), 0);
+      const btn = `<button data-put="${h.i}"${k ? ' class="sec"' : ''} style="background:${bagColor(h.bag)};color:#fff">${multi ? refImg(h.part, h.color, '') : ''}Put in bag ${esc(h.bag)}${h.color ? ' · ' + esc(h.color) : ''}<br><small>${k === 0 && multi ? 'Colour seen in the picture · ' : ''}${left} still to sort</small></button>`;
+      return (k === 1 ? `<p class="mute" style="margin:2px 0 0">${multi ? 'Other colours:' : 'Or:'}</p>` : '') + btn; }).join('');
   } else {
     html = `<div class="ptop">${p.thumb ? `<img src="${p.thumb}" alt="">` : ''}<span><b>${p.state === 'wait' || p.state === 'new' ? 'Identifying…' : 'Not in this set, or unclear'}</b></span><button class="alt x" data-close aria-label="Close">×</button></div>`;
   }
@@ -675,6 +682,7 @@ function openPop(p){
 }
 $('pop').addEventListener('click', e => {
   const t = e.target.closest('button'); if (!t || !popP) return; const p = popP;
+  if (t.dataset.say == null && tts) tts.cancel(); // any answer stops the talking
   if (t.dataset.close != null) { closePop(); drawPile(); return; }
   if (t.dataset.say != null) { announce(p); return; }
   if (t.dataset.put != null) { const i = +t.dataset.put; done[i] = Math.min(rows[i].qty, (done[i] || 0) + 1); store.set('done', done); p.sorted = true; renderBags(); closePop(); drawPile(); return; }
@@ -827,8 +835,8 @@ function announce(p, quiet){
   const he = voice === 'he' && pickVoice('he');
   if (p.state === 'wait' || p.state === 'new') return;
   if (!p.match) { he ? utter('החלק הזה לא ברשימה של הסט, או שלא זוהה', 'he') : utter('Not in this set, or not clear.', 'en'); return; }
-  const open = p.match.hits.filter(h => (done[h.i] || 0) < h.qty), list = (open.length ? open : p.match.hits);
-  const bags = [...new Set(list.map(h => h.bag))].sort(bagOrder);
+  const list = options(p);
+  const bags = [...new Set(list.map(h => h.bag))];
   utter(sayName(p.match.c.name || p.match.c.id), 'en');
   const col = c => he ? (HE_COL[c] || '') : (c || '');
   const cols = [...new Set(list.map(h => h.color).filter(Boolean))];
@@ -839,11 +847,12 @@ function announce(p, quiet){
   } else if (bags.length === 1) {
     const c = cols.length === 1 ? col(cols[0]) : '';
     t = he ? `${c ? c + '. ' : ''}לשקית ${bags[0]}.` : `${c ? c + '. ' : ''}Bag ${bags[0]}.`;
-  } else {
-    const byBag = bags.map(b => { const c = [...new Set(list.filter(h => h.bag === b).map(h => col(h.color)).filter(Boolean))].join(he ? ' או ' : ' or ');
-      return he ? (c ? `${c} לשקית ${b}` : `שקית ${b}`) : (c ? `${c} goes in bag ${b}` : `bag ${b}`); });
-    t = he ? `יכול להיות בכמה שקיות. ${byBag.join(', ')}.${p.sure ? ` לפי הצבע, כנראה שקית ${p.row.bag}.` : ''}`
-           : `This piece is in ${bags.length} bags. ${byBag.join('; ')}.${p.sure ? ` By its colour, probably bag ${p.row.bag}.` : ''}`;
+  } else { // the colour seen in the picture first, then the other colours
+    const best = list[0], rest = list.slice(1).filter(h => h.bag !== best.bag || h.color !== best.color);
+    const say = h => { const c = col(h.color); return he ? (c ? `${c} לשקית ${h.bag}` : `שקית ${h.bag}`) : (c ? `${c} goes in bag ${h.bag}` : `bag ${h.bag}`); };
+    const others = [...new Set(rest.map(say))];
+    t = he ? `${col(best.color) ? 'לפי הצבע, ' + col(best.color) + '. ' : ''}לשקית ${best.bag}. ${others.length ? 'אם זה צבע אחר: ' + others.join(', ') + '.' : ''}`
+           : `${best.color ? 'By its colour, ' + best.color + '. ' : ''}Bag ${best.bag}. ${others.length ? 'If it is another colour: ' + others.join('; ') + '.' : ''}`;
   }
   utter(t, he ? 'he' : 'en');
 }
