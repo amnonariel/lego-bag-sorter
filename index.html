@@ -142,6 +142,11 @@ body.viewing{overflow:hidden}
   <h2>Set up your set</h2>
   <p>Paste the bag-by-bag parts list for your set. One line per part: <b>part number, colour, bag, quantity</b>. Colour and quantity are optional.</p>
   <label>Set name or number<input id="setName" placeholder="e.g. 42115 Lamborghini"></label>
+  <div class="row">
+    <button class="red" id="loadSet">Get this set's parts</button>
+    <button class="alt" id="addSet" hidden>Add as another set</button>
+  </div>
+  <p class="mute">Gets the set's full parts list by its number, without bag numbers. The app then tells you whether a piece belongs to the set. Load several sets to sort a mixed pile back into its sets.</p>
   <p class="mute" id="findLinks">Type a set number above to get direct links to its bag list.</p>
   <p class="mute">If the site gives you one file per bag, open them all with "Open a file" (select several at once, or open more later), then type which bag each file is.</p>
   <label style="display:block;margin-top:10px">Parts list<textarea id="csv" placeholder="part,colour,bag,qty&#10;3001,Red,1,4&#10;3023,Black,2,6"></textarea></label>
@@ -157,7 +162,7 @@ body.viewing{overflow:hidden}
   </details>
 </section>
 
-<p class="mute">Piece recognition by <a href="https://brickognize.com/" target="_blank" rel="noopener">Brickognize</a>. Your photo is sent to their service to be identified. Bag lists come from community sites and can contain mistakes.</p>
+<p class="mute">Piece recognition by <a href="https://brickognize.com/" target="_blank" rel="noopener">Brickognize</a>. Your photo is sent to their service to be identified. Bag lists come from community sites and can contain mistakes. Full set parts lists come from <a href="https://rebrickable.com/" target="_blank" rel="noopener">Rebrickable</a>.</p>
 </main>
 
 <script>
@@ -186,6 +191,9 @@ const SAMPLE = `part,colour,bag,qty
 3020,Tan,4,2`;
 
 let rows = store.get('rows', []), setName = store.get('name', ''), done = store.get('done', {});
+// What pieces are sorted into: the numbered bags of one set ('bag'), or whole sets loaded by number ('set').
+let unit = store.get('unit', 'bag');
+const U = cap => unit === 'set' ? (cap ? 'Set' : 'set') : (cap ? 'Bag' : 'bag');
 
 // ---------- parsing ----------
 function parseList(text){
@@ -251,7 +259,7 @@ function renderBags(){
   rows.forEach((r, i) => { const b = bags[r.bag] ||= { total: 0, done: 0 }; b.total += r.qty; b.done += Math.min(done[i] || 0, r.qty); });
   $('bags').innerHTML = Object.keys(bags).sort(bagOrder).map(k => {
     const b = bags[k], pct = Math.round(100 * b.done / b.total);
-    return `<div class="bag"><span class="mute">Bag</span><b>${esc(k)}</b><span class="mute">${b.done} of ${b.total}</span><div class="meter"><i style="width:${pct}%"></i></div></div>`;
+    return `<div class="bag"><span class="mute">${U(1)}</span><b>${esc(k)}</b><span class="mute">${b.done} of ${b.total}</span><div class="meter"><i style="width:${pct}%"></i></div></div>`;
   }).join('');
 }
 
@@ -259,8 +267,10 @@ function renderAll(){
   const has = rows.length > 0;
   $('sortCard').hidden = !has; $('bagsWrap').hidden = !has; $('pileCard').hidden = !has; if (!has && !$('viewer').hidden) closeViewer();
   $('setupCard').querySelector('h2').textContent = has ? 'Change set' : 'Set up your set';
+  $('bagsWrap').querySelector('h2').textContent = U(1) + 's'; $('addSet').hidden = !(has && unit === 'set');
   const parts = rows.reduce((s, r) => s + r.qty, 0);
-  $('setline').textContent = has ? `${setName || 'Your set'}: ${parts} pieces in ${new Set(rows.map(r => r.bag)).size} bags` : 'No set loaded yet. Start by setting up your set below.';
+  const nb = new Set(rows.map(r => r.bag)).size;
+  $('setline').textContent = has ? `${setName || 'Your set'}: ${parts} pieces in ${nb} ${U()}${nb === 1 ? '' : 's'}` : 'No set loaded yet. Start by setting up your set below.';
   renderBags();
 }
 
@@ -268,7 +278,7 @@ function hitRows(hits){
   return hits.map(h => {
     const left = Math.max(h.qty - (done[h.i] || 0), 0);
     return `<div class="cand" style="grid-template-columns:auto minmax(0,1fr) auto">
-      <div class="bagnum sm"><small>bag</small>${esc(h.bag)}</div>
+      <div class="bagnum sm"><small>${U()}</small>${esc(h.bag)}</div>
       <div><b>${esc(h.part)}</b> ${h.color ? esc(h.color) : ''}<br><span class="mute">${done[h.i] || 0} of ${h.qty} sorted${left ? '' : ' (all found)'}</span></div>
       <div class="ctr"><button class="alt" data-dec="${h.i}" aria-label="One less">−</button><button data-inc="${h.i}" aria-label="One more sorted">+1</button></div>
     </div>`;
@@ -284,8 +294,8 @@ function showMatches(candidates, note){
     const bagsFor = [...new Set(best.hits.map(h => h.bag))].sort(bagOrder);
     const open = best.hits.filter(h => (done[h.i] || 0) < h.qty);
     html += `<div class="answer">${refImg(best.hits[0].part, best.hits.length === 1 || new Set(best.hits.map(h => h.color)).size === 1 ? best.hits[0].color : '', best.c.img, 'refimg')}<p>${esc(best.c.name || best.c.id)} <span class="tag">${esc(best.c.id)}</span>${best.c.score != null ? ` <span class="tag">${Math.round(best.c.score * 100)}% sure</span>` : ''}</p>
-      <p style="font-weight:600">${bagsFor.length > 1 ? 'This part is in more than one bag. Check the colour:' : 'Put it in'}</p>
-      ${bagsFor.map(b => `<div class="bagnum"><small>bag</small>${esc(b)}</div>`).join('')}
+      <p style="font-weight:600">${bagsFor.length > 1 ? `This part is in more than one ${U()}. Check the colour:` : 'Put it in'}</p>
+      ${bagsFor.map(b => `<div class="bagnum"><small>${U()}</small>${esc(b)}</div>`).join('')}
       <p class="mute">${esc(describe(best.c, best.hits))}</p>
       ${!best.exact ? `<p class="mute">Close match: the list says ${esc(best.hits[0].part)}, the photo looks like ${esc(best.c.id)}. Usually the same piece.</p>` : ''}
       ${open.length === 0 ? '<p class="err">All of these are already sorted. This may be a spare or from another set.</p>' : ''}</div>
@@ -298,7 +308,7 @@ function showMatches(candidates, note){
     html += `<details style="margin-top:12px"${best ? '' : ' open'}><summary>Other possible matches</summary>${others.map(c => {
       const m = lookup(c.id);
       return `<div class="cand">${c.img ? `<img src="${esc(c.img)}" alt="">` : '<span></span>'}<div><b>${esc(c.name || c.id)}</b><br><span class="mute">${esc(c.id)}${c.score != null ? ` · ${Math.round(c.score * 100)}%` : ''}</span></div>
-        <div>${m.hits.length ? `<button class="alt" data-pick="${esc(c.id)}">Bag ${esc([...new Set(m.hits.map(h => h.bag))].join(', '))}</button>` : '<span class="tag">not in set</span>'}</div></div>`;
+        <div>${m.hits.length ? `<button class="alt" data-pick="${esc(c.id)}">${U(1)} ${esc([...new Set(m.hits.map(h => h.bag))].join(', '))}</button>` : '<span class="tag">not in set</span>'}</div></div>`;
     }).join('')}</details>`;
   }
   $('result').innerHTML = html;
@@ -350,7 +360,7 @@ $('result').addEventListener('click', e => {
 function useList(text, name){
   const parsed = parseList(text);
   if (!parsed.length) { $('setupMsg').innerHTML = '<p class="err">No parts found. Each line needs at least a part number and a bag number.</p>'; return; }
-  rows = parsed; setName = name; done = {};
+  rows = parsed; setName = name; done = {}; unit = 'bag'; store.set('unit', unit);
   store.set('rows', rows); store.set('name', setName); store.set('done', done); store.set('csv', text);
   const per = {}; parsed.forEach(r => per[r.bag] = (per[r.bag] || 0) + r.qty);
   const bl = Object.keys(per).sort(bagOrder);
@@ -377,7 +387,8 @@ function describe(c, hits){
   const bags = [...new Set(hits.map(h => h.bag))].sort(bagOrder), cols = [...new Set(hits.map(h => h.color).filter(Boolean))];
   const name = c.name || ('part ' + c.id);
   let t = `${cols.length === 1 ? cols[0] + ' ' : ''}${name} (part ${c.id}).`;
-  t += bags.length === 1 ? ` Goes in bag ${bags[0]}.` : cols.length > 1 ? ` Could be bag ${bags.slice(0, -1).join(', ')} or ${bags[bags.length - 1]}: check the colour.` : ` The same piece is in bags ${bags.join(' and ')}, either is fine.`;
+  const u = U();
+  t += bags.length === 1 ? ` Goes in ${u} ${bags[0]}.` : cols.length > 1 ? ` Could be ${u} ${bags.slice(0, -1).join(', ')} or ${bags[bags.length - 1]}: check the colour.` : ` The same piece is in ${u}s ${bags.join(' and ')}, either is fine.`;
   return t;
 }
 // BrickStore (.bsx) and BrickLink XML exports hold one bag each. Guess: the bag number is in the file name.
@@ -468,7 +479,39 @@ function updateLinks(){
     : 'Type a set number above to get direct links to its bag list.';
 }
 $('setName').addEventListener('input', updateLinks);
-$('reset').addEventListener('click', () => { rows = []; done = {}; setName = ''; store.set('rows', []); store.set('done', {}); store.set('name', ''); store.set('csv', ''); $('csv').value = ''; $('setName').value = ''; $('result').innerHTML = ''; renderAll(); });
+// Full parts lists per set, built monthly from Rebrickable's downloads by .github/workflows/set-parts.yml
+// and published on this repository's "data" branch.
+const SETS = (() => {
+  const h = location.hostname.match(/^([\w-]+)\.github\.io$/i), r = location.pathname.split('/').filter(Boolean)[0];
+  return `https://raw.githubusercontent.com/${h && r ? h[1] + '/' + r : 'amnonariel/lego-bag-sorter'}/data/sets/`;
+})();
+async function loadSet(add){
+  const m = $('setName').value.match(/\b(\d{3,7})(?:-(\d+))?\b/);
+  if (!m) { $('setupMsg').innerHTML = '<p class="err">Type the set number first, e.g. 42115.</p>'; return; }
+  const num = `${m[1]}-${m[2] || 1}`, label = m[2] && m[2] !== '1' ? num : m[1];
+  if (add && rows.some(r => r.bag === label)) { $('setupMsg').innerHTML = `<p class="err">Set ${esc(label)} is already loaded.</p>`; return; }
+  $('setupMsg').innerHTML = `<p><span class="spin"></span> Getting the parts of set ${esc(label)}…</p>`;
+  let data;
+  try {
+    const res = await fetch(SETS + encodeURIComponent(num) + '.json');
+    if (res.status === 404) { $('setupMsg').innerHTML = `<p class="err">No parts list found for set ${esc(num)}. Check the number, or paste a bag list below.</p>`; return; }
+    if (!res.ok) throw new Error('error ' + res.status);
+    data = await res.json();
+  } catch (e) { $('setupMsg').innerHTML = `<p class="err">Could not get the parts list (${esc(e.message)}). Check your internet connection.</p>`; return; }
+  const add2 = add && unit === 'set' && rows.length;
+  const name = `${label}${data.n ? ' ' + data.n : ''}`;
+  const extra = (data.p || []).map(([part, color, qty]) => ({ part, color, bag: label, qty }));
+  if (!extra.length) { $('setupMsg').innerHTML = `<p class="err">Set ${esc(label)} has no parts listed.</p>`; return; }
+  rows = add2 ? rows.concat(extra) : extra; if (!add2) done = {};
+  setName = add2 ? `${setName}, ${name}` : name; unit = 'set';
+  store.set('rows', rows); store.set('name', setName); store.set('done', done); store.set('unit', unit);
+  $('setupMsg').innerHTML = `<p class="tag ok">Loaded ${esc(name)}: ${extra.reduce((s, r) => s + r.qty, 0)} pieces</p>` +
+    (add2 ? '' : '<p class="mute">To sort a mixed pile from several sets, type another set number and press "Add as another set".</p>');
+  $('result').innerHTML = ''; renderAll();
+}
+$('loadSet').addEventListener('click', () => loadSet(false));
+$('addSet').addEventListener('click', () => loadSet(true));
+$('reset').addEventListener('click', () => { rows = []; done = {}; setName = ''; unit = 'bag'; store.set('unit', unit); store.set('rows', []); store.set('done', {}); store.set('name', ''); store.set('csv', ''); $('csv').value = ''; $('setName').value = ''; $('result').innerHTML = ''; renderAll(); });
 
 $('csv').value = store.get('csv', ''); $('setName').value = setName;
 updateLinks(); renderAll();
@@ -477,7 +520,7 @@ updateLinks(); renderAll();
 // (simple colour-difference segmentation against a plain background), crops each one,
 // and asks Brickognize about each crop. Guess: works best on a plain surface with gaps.
 const BAGCOL = ['#0055bf','#d01012','#1f8a3b','#7a3fbf','#e07b00','#00838f','#b0306a','#5d4037','#3949ab','#827717','#c2185b','#00695c'];
-const bagColor = b => { const n = parseInt(b, 10); return BAGCOL[(isNaN(n) ? String(b).length : n - 1) % BAGCOL.length]; };
+const bagColor = b => { const n = unit === 'set' ? [...new Set(rows.map(r => r.bag))].indexOf(b) + 1 : parseInt(b, 10); return BAGCOL[(isNaN(n) || n < 1 ? String(b).length : n - 1) % BAGCOL.length]; };
 // Approximate Lego colours (sRGB), for telling apart the same shape in different bags. Guess: room lighting shifts these.
 const LEGO = {white:'f4f4f4',black:'1b1b1b',red:'c91a09',blue:'0055bf',yellow:'f2cd37',green:'237841','bright green':'4b9f4a',tan:'e4cd9e','dark tan':'958a73','reddish brown':'582a12',brown:'583927','light bluish gray':'a0a5a9','light bluish grey':'a0a5a9','dark bluish gray':'6c6e68','dark bluish grey':'6c6e68','light gray':'9ba19d','dark gray':'6d6e5c',orange:'fe8a18','dark red':'720e0f','dark blue':'0a3463','medium azure':'36aebf','dark azure':'078bc9',lime:'bbe90b','dark green':'184632','sand green':'a0bcac','medium blue':'5a93db','bright light orange':'f8bb3d','bright light yellow':'fff03a','dark orange':'a95500','bright pink':'e4adc8','dark pink':'c870a0',magenta:'923978','medium lavender':'ac78ba','dark purple':'3f3691','pearl gold':'aa7f2e','flat silver':'898788',nougat:'d09168','medium nougat':'aa7d55','olive green':'9b9a5a',coral:'ff698f','trans-clear':'e8e8e8','trans-red':'c91a09','trans-light blue':'aeefec','trans-yellow':'f5cd2f','trans-orange':'f08f1c','trans-green':'84b68d','trans-dark blue':'0020a0','pearl dark gray':'575857','metallic silver':'a5a9b4','light aqua':'adc3c0','dark brown':'352100','medium lavender':'ac78ba'};
 const hex = h => [0, 2, 4].map(i => parseInt(h.slice(i, i + 2), 16));
@@ -609,7 +652,7 @@ function drawPile(){
     : wait ? `Found ${n} pieces. Identifying… ${n - wait} of ${n} done.`
     : `${ok} of ${n} pieces matched to a bag. Tap a piece to put it in its bag. Tap a spot with no label to identify a missed piece. "2/3?" means check the colour. Unidentified pieces are hidden; "Show all" shows them.`;
   const counts = {}; pieces.forEach(p => { if (p.match && !p.sorted) counts[p.row.bag] = (counts[p.row.bag] || 0) + 1; });
-  $('pileLegend').innerHTML = Object.keys(counts).sort(bagOrder).map(b => `<span class="chip" style="background:${bagColor(b)}">Bag ${esc(b)} · ${counts[b]}</span>`).join('');
+  $('pileLegend').innerHTML = Object.keys(counts).sort(bagOrder).map(b => `<span class="chip" style="background:${bagColor(b)}">${U(1)} ${esc(b)} · ${counts[b]}</span>`).join('');
 }
 
 async function scan(){
@@ -669,7 +712,7 @@ function openPop(p){
     const list = options(p).slice(0, 4);
     const multi = new Set(list.map(h => h.color)).size > 1;
     html += list.map((h, k) => { const left = Math.max(h.qty - (done[h.i] || 0), 0);
-      const btn = `<button data-put="${h.i}"${k ? ' class="sec"' : ''} style="background:${bagColor(h.bag)};color:#fff">${multi ? refImg(h.part, h.color, '') : ''}Put in bag ${esc(h.bag)}${h.color ? ' · ' + esc(h.color) : ''}<br><small>${k === 0 && multi ? 'Colour seen in the picture · ' : ''}${left} still to sort</small></button>`;
+      const btn = `<button data-put="${h.i}"${k ? ' class="sec"' : ''} style="background:${bagColor(h.bag)};color:#fff">${multi ? refImg(h.part, h.color, '') : ''}Put in ${U()} ${esc(h.bag)}${h.color ? ' · ' + esc(h.color) : ''}<br><small>${k === 0 && multi ? 'Colour seen in the picture · ' : ''}${left} still to sort</small></button>`;
       return (k === 1 ? `<p class="mute" style="margin:2px 0 0">${multi ? 'Other colours:' : 'Or:'}</p>` : '') + btn; }).join('');
   } else {
     html = `<div class="ptop">${p.thumb ? `<img src="${p.thumb}" alt="">` : ''}<span><b>${p.state === 'wait' || p.state === 'new' ? 'Identifying…' : 'Not in this set, or unclear'}</b></span><button class="alt x" data-close aria-label="Close">×</button></div>`;
@@ -839,20 +882,21 @@ function announce(p, quiet){
   const bags = [...new Set(list.map(h => h.bag))];
   utter(sayName(p.match.c.name || p.match.c.id), 'en');
   const col = c => he ? (HE_COL[c] || '') : (c || '');
+  const hu = unit === 'set' ? 'ערכה' : 'שקית', hto = unit === 'set' ? 'לערכה' : 'לשקית', eu = U(), EU = U(1);
   const cols = [...new Set(list.map(h => h.color).filter(Boolean))];
   let t;
   if (bags.length > 1 && cols.length <= 1) { // same colour in every bag: colour can't tell them apart
     const c = cols.length ? col(cols[0]) : '';
-    t = he ? `${c ? c + '. ' : ''}יכול להיות בשקית ${bags.join(' או ')}. כדאי לבדוק בהוראות.` : `${c ? c + '. ' : ''}Could be bag ${bags.join(' or ')}. Check the instructions.`;
+    t = he ? `${c ? c + '. ' : ''}יכול להיות ב${hu} ${bags.join(' או ')}. כדאי לבדוק בהוראות.` : `${c ? c + '. ' : ''}Could be ${eu} ${bags.join(' or ')}. Check the instructions.`;
   } else if (bags.length === 1) {
     const c = cols.length === 1 ? col(cols[0]) : '';
-    t = he ? `${c ? c + '. ' : ''}לשקית ${bags[0]}.` : `${c ? c + '. ' : ''}Bag ${bags[0]}.`;
+    t = he ? `${c ? c + '. ' : ''}${hto} ${bags[0]}.` : `${c ? c + '. ' : ''}${EU} ${bags[0]}.`;
   } else { // the colour seen in the picture first, then the other colours
     const best = list[0], rest = list.slice(1).filter(h => h.bag !== best.bag || h.color !== best.color);
-    const say = h => { const c = col(h.color); return he ? (c ? `${c} לשקית ${h.bag}` : `שקית ${h.bag}`) : (c ? `${c} goes in bag ${h.bag}` : `bag ${h.bag}`); };
+    const say = h => { const c = col(h.color); return he ? (c ? `${c} ${hto} ${h.bag}` : `${hu} ${h.bag}`) : (c ? `${c} goes in ${eu} ${h.bag}` : `${eu} ${h.bag}`); };
     const others = [...new Set(rest.map(say))];
-    t = he ? `${col(best.color) ? 'לפי הצבע, ' + col(best.color) + '. ' : ''}לשקית ${best.bag}. ${others.length ? 'אם זה צבע אחר: ' + others.join(', ') + '.' : ''}`
-           : `${best.color ? 'By its colour, ' + best.color + '. ' : ''}Bag ${best.bag}. ${others.length ? 'If it is another colour: ' + others.join('; ') + '.' : ''}`;
+    t = he ? `${col(best.color) ? 'לפי הצבע, ' + col(best.color) + '. ' : ''}${hto} ${best.bag}. ${others.length ? 'אם זה צבע אחר: ' + others.join(', ') + '.' : ''}`
+           : `${best.color ? 'By its colour, ' + best.color + '. ' : ''}${EU} ${best.bag}. ${others.length ? 'If it is another colour: ' + others.join('; ') + '.' : ''}`;
   }
   utter(t, he ? 'he' : 'en');
 }

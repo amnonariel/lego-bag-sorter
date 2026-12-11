@@ -1,0 +1,46 @@
+# Builds one parts list per set from Rebrickable's free downloads and publishes them
+# on the "data" branch, which the page reads from raw.githubusercontent.com.
+# Runs when this file or the build script changes, on the 1st of every month, and by hand.
+name: Build set parts lists
+
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/set-parts.yml', 'tools/build_sets.py']
+  schedule:
+    - cron: '17 3 1 * *'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: set-parts
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Download Rebrickable data
+        run: |
+          mkdir -p rb
+          for f in colors sets inventories inventory_parts inventory_minifigs inventory_sets; do
+            curl -fsSL --retry 3 -A "lego-bag-sorter (github.com/${{ github.repository }})" \
+              -o "rb/$f.csv.gz" "https://cdn.rebrickable.com/media/downloads/$f.csv.gz"
+          done
+
+      - name: Build one file per set
+        run: python3 tools/build_sets.py rb out
+
+      - name: Publish to the data branch
+        run: |
+          cd out
+          git init -q -b data
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          git commit -qm "Set parts lists from Rebrickable, $(date -u +%F)"
+          git push -f "https://x-access-token:${{ secrets.GITHUB_TOKEN }}@github.com/${{ github.repository }}.git" data
