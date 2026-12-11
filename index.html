@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <title>Lego bag sorter</title>
 <meta name="claude:search" content="A phone-friendly tool for sorting loose Lego pieces back into the numbered bags of a set. You load a bag-by-bag parts list, photograph a piece, and the page says which bag it belongs in and tracks how many pieces are sorted per bag.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -49,9 +49,22 @@ textarea{min-height:130px;font-family:ui-monospace,monospace;font-size:14px}
 details summary{cursor:pointer;font-weight:600}
 .spin{display:inline-block;width:18px;height:18px;border:3px solid var(--line);border-top-color:var(--red);border-radius:50%;animation:r 1s linear infinite;vertical-align:-3px}
 @keyframes r{to{transform:rotate(1turn)}}@media(prefers-reduced-motion:reduce){.spin{animation:none}}
-.stage{position:relative;border-radius:14px;overflow:hidden;background:#222}
-.stage video,.stage canvas{display:block;width:100%;height:auto}
-.pop{position:absolute;z-index:3;width:min(290px,86%);background:var(--panel);color:var(--ink);border-radius:14px;padding:10px;box-shadow:0 6px 24px rgba(0,0,0,.35);display:grid;gap:6px;overflow:auto;overscroll-behavior:contain}
+.viewer{position:fixed;inset:0;z-index:50;background:#111;color:#fff;display:flex;flex-direction:column;padding:env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left)}
+.vtop{display:flex;gap:8px;align-items:flex-start;padding:8px 10px}
+.vlegend{flex:1;display:flex;flex-wrap:wrap;gap:6px;min-height:28px}
+.vmid{flex:1;display:grid;place-items:center;overflow:hidden;min-height:0;position:relative}
+.stage{position:relative;overflow:hidden;background:#000}
+.stage video,.stage canvas{position:absolute;inset:0;width:100%;height:100%;display:block}
+.vbar{padding:6px 10px 10px}
+.vbar p{margin:0 0 6px;font-size:14px;color:#ddd;min-height:1.4em}
+.vrow{display:flex;gap:8px}
+.vbtn{font:600 16px Rubik,system-ui,sans-serif;min-height:46px;min-width:46px;border-radius:12px;border:0;background:rgba(255,255,255,.14);color:#fff;display:inline-flex;align-items:center;justify-content:center;gap:6px;padding:0 12px;cursor:pointer}
+.vbtn.wide{flex:1}
+.vchk input{width:auto;min-height:0;accent-color:#ffd500}
+body.viewing{overflow:hidden}
+.pop{position:absolute;z-index:3;width:min(290px,92%);overflow:auto;overscroll-behavior:contain;background:var(--panel);color:var(--ink);border-radius:14px;padding:10px;box-shadow:0 6px 24px rgba(0,0,0,.35);display:grid;gap:6px}
+.vtop select{font:600 15px Rubik,system-ui,sans-serif;min-height:46px;border-radius:12px;border:0;background:rgba(255,255,255,.14);color:#fff;padding:0 8px;width:auto}
+.vtop select option{color:#000}
 .pop button{min-height:44px;padding:6px 10px;font-size:15px;width:100%}
 .pop .ptop{display:flex;gap:8px;align-items:center;font-size:14px;line-height:1.25}
 .pop .ptop img{width:40px;height:40px;object-fit:contain;background:#fff;border-radius:6px;flex:none}
@@ -76,22 +89,36 @@ details summary{cursor:pointer;font-weight:600}
 <section class="card" id="pileCard" hidden>
   <h2>Sort a pile</h2>
   <p class="mute">Spread 10 to 25 pieces on a plain, single-colour surface, with gaps between them. Each piece gets a label with its bag.</p>
-  <div class="stage" id="stage">
-    <video id="video" playsinline muted hidden></video>
-    <canvas id="pileCanvas" hidden></canvas>
-    <div id="pop" class="pop" hidden></div>
-  </div>
   <div class="row">
     <button class="red" id="camBtn">Start camera</button>
-    <button class="alt" id="scanBtn" hidden>Freeze picture</button>
-    <label class="mute" style="display:flex;gap:6px;align-items:center">Voice<select id="voiceSel" style="width:auto"><option value="he">עברית</option><option value="en">English</option><option value="off">Off</option></select></label>
-    <label class="mute" style="display:flex;gap:6px;align-items:center;flex:1 1 100%"><input type="checkbox" id="showAll" style="width:auto;min-height:0"> Also show pieces that are not identified</label>
     <label class="btn alt" style="border:2px solid var(--ink);background:transparent;color:var(--ink)">Use a photo<input type="file" id="pilePhoto" accept="image/*" capture="environment" hidden></label>
   </div>
-  <p id="pileMsg" class="mute"></p>
-  <div id="pileLegend" class="row"></div>
-  <div id="pileDetail"></div>
+  <p id="camErr" class="mute"></p>
 </section>
+
+<!-- Full-screen sorting view: picture fills the screen, controls sit on top -->
+<div class="viewer" id="viewer" hidden>
+  <div class="vtop">
+    <div id="pileLegend" class="vlegend"></div>
+    <select id="voiceSel" aria-label="Voice"><option value="he">Voice: עברית</option><option value="en">Voice: English</option><option value="off">Voice off</option></select>
+    <button class="vbtn" id="vClose" aria-label="Close camera">×</button>
+  </div>
+  <div class="vmid" id="vmid">
+    <div class="stage" id="stage">
+      <video id="video" playsinline muted hidden></video>
+      <canvas id="pileCanvas"></canvas>
+    </div>
+    <div id="pop" class="pop" hidden></div>
+  </div>
+  <div class="vbar">
+    <p id="pileMsg"></p>
+    <div class="vrow">
+      <button class="vbtn wide" id="scanBtn">Freeze</button>
+      <label class="vbtn wide">New photo<input type="file" id="pilePhoto2" accept="image/*" capture="environment" hidden></label>
+      <label class="vbtn wide vchk"><input type="checkbox" id="showAll"> Show all</label>
+    </div>
+  </div>
+</div>
 
 <section class="card" id="sortCard" hidden>
   <h2 style="font-size:17px">One piece at a time</h2>
@@ -229,7 +256,7 @@ function renderBags(){
 
 function renderAll(){
   const has = rows.length > 0;
-  $('sortCard').hidden = !has; $('bagsWrap').hidden = !has; $('pileCard').hidden = !has;
+  $('sortCard').hidden = !has; $('bagsWrap').hidden = !has; $('pileCard').hidden = !has; if (!has && !$('viewer').hidden) closeViewer();
   $('setupCard').querySelector('h2').textContent = has ? 'Change set' : 'Set up your set';
   const parts = rows.reduce((s, r) => s + r.qty, 0);
   $('setline').textContent = has ? `${setName || 'Your set'}: ${parts} pieces in ${new Set(rows.map(r => r.bag)).size} bags` : 'No set loaded yet. Start by setting up your set below.';
@@ -574,13 +601,13 @@ function drawPile(){
   const n = pieces.length, ok = pieces.filter(p => p.match).length, wait = pieces.filter(p => p.state === 'wait').length;
   $('pileMsg').textContent = overlay ? (n ? `Live: ${n} pieces in view, ${ok} matched to a bag. Tap a label to mark the piece as sorted.` : 'Live: point the camera at pieces on a plain surface.') : !n ? (src ? 'No pieces found. Use a plain surface that contrasts with the pieces, and leave gaps between them.' : '')
     : wait ? `Found ${n} pieces. Identifying… ${n - wait} of ${n} done.`
-    : `${ok} of ${n} pieces matched to a bag. Tap a piece to put it in its bag. Tap a spot with no label to identify a missed piece. "2/3?" means check the colour. Unidentified pieces are hidden unless you tick the box above.`;
+    : `${ok} of ${n} pieces matched to a bag. Tap a piece to put it in its bag. Tap a spot with no label to identify a missed piece. "2/3?" means check the colour. Unidentified pieces are hidden; "Show all" shows them.`;
   const counts = {}; pieces.forEach(p => { if (p.match && !p.sorted) counts[p.row.bag] = (counts[p.row.bag] || 0) + 1; });
   $('pileLegend').innerHTML = Object.keys(counts).sort(bagOrder).map(b => `<span class="chip" style="background:${bagColor(b)}">Bag ${esc(b)} · ${counts[b]}</span>`).join('');
 }
 
 async function scan(){
-  if (scanning) return; scanning = true; closePop(); $('pileDetail').innerHTML = '';
+  if (scanning) return; scanning = true; closePop();
   try {
     if (stream) { const v = $('video'), c = document.createElement('canvas'); c.width = v.videoWidth; c.height = v.videoHeight; c.getContext('2d').drawImage(v, 0, 0); src = c; }
     const small = document.createElement('canvas'), k = Math.min(1, 480 / Math.max(src.width, src.height));
@@ -591,7 +618,7 @@ async function scan(){
     // live mode: reuse answers for pieces that have not moved
     for (const p of pieces) { const o = prev.find(q => q.cands && Math.abs(q.x - p.x) < 0.02 && Math.abs(q.y - p.y) < 0.02 && Math.abs(q.w - p.w) < 0.03 && cdist(q.rgb, p.rgb) < 30);
       if (o) Object.assign(p, { cands: o.cands, thumb: o.thumb, sorted: o.sorted, state: 'ok' }); }
-    $('pileCanvas').hidden = false; pieces.forEach(p => p.cands && decide(p)); drawPile();
+    pieces.forEach(p => p.cands && decide(p)); drawPile();
     let next = 0; const todo = pieces.filter(p => p.state === 'wait');
     const worker = async () => { while (next < todo.length) { const p = todo[next++];
       try { const { blob, url } = await cropBlob(p); p.thumb = url; p.cands = await askBrickognize(blob); p.state = 'ok'; decide(p); }
@@ -613,12 +640,15 @@ function closePop(){ popP = null; popSaid = null; sel = -1; $('pop').hidden = tr
 function placePop(){
   const pop = $('pop'); if (!popP) return;
   if (!pieces.includes(popP) || (live && popP.missed > 6)) { closePop(); return; }
-  const st = $('stage').getBoundingClientRect(), cw = st.width, ch = st.height;
-  pop.style.maxHeight = Math.max(120, ch - 12) + 'px'; // stays inside the picture; scrolls if taller
+  // place it in the free space above or below the piece; it may extend past the picture into the dark area
+  const area = $('vmid').getBoundingClientRect(), st = $('stage').getBoundingClientRect();
+  pop.style.maxHeight = Math.max(120, area.height - 12) + 'px'; // scrolls if taller than the space
   const pw = pop.offsetWidth, ph = pop.offsetHeight;
-  const cx = (popP.x + popP.w / 2) * cw, below = (popP.y + popP.h) * ch + 10, above = popP.y * ch - ph - 10;
-  let left = Math.min(Math.max(6, cx - pw / 2), cw - pw - 6);
-  let top = below + ph < ch - 6 ? below : above > 6 ? above : Math.max(6, ch - ph - 6);
+  const ox = st.left - area.left, oy = st.top - area.top, aw = area.width, ah = area.height;
+  const cx = ox + (popP.x + popP.w / 2) * st.width, below = oy + (popP.y + popP.h) * st.height + 12, above = oy + popP.y * st.height - ph - 12;
+  let left = Math.min(Math.max(6, cx - pw / 2), aw - pw - 6);
+  const under = oy + st.height + 8, over = oy - ph - 8; // dark space outside the picture: covers no pieces
+  let top = under + ph < ah - 4 ? under : over > 4 ? over : below + ph < ah - 6 ? below : above > 6 ? above : Math.max(6, ah - ph - 6);
   pop.style.left = left + 'px'; pop.style.top = top + 'px';
 }
 function openPop(p){
@@ -671,13 +701,29 @@ $('pileCanvas').addEventListener('click', e => {
   const p = { x: Math.max(0, x - w / 2), y: Math.max(0, y - h / 2), w, h, rgb: [128, 128, 128], state: 'wait', added: true };
   pieces.push(p); openPop(p); identifyOne(p);
 });
-$('pilePhoto').addEventListener('change', async e => {
+async function loadPhoto(e){
   const f = e.target.files[0]; e.target.value = ''; if (!f) return;
-  stopCam();
+  stopCam(); openViewer();
   try { const img = await createImageBitmap(f); const k = Math.min(1, 2000 / Math.max(img.width, img.height)), c = document.createElement('canvas');
-    c.width = Math.round(img.width * k); c.height = Math.round(img.height * k); c.getContext('2d').drawImage(img, 0, 0, c.width, c.height); src = c; pieces = []; scan(); }
+    c.width = Math.round(img.width * k); c.height = Math.round(img.height * k); c.getContext('2d').drawImage(img, 0, 0, c.width, c.height); src = c; pieces = []; updateBar(); fit(); scan(); }
   catch { $('pileMsg').textContent = 'Could not open that photo. Try a JPEG or PNG.'; }
-});
+}
+$('pilePhoto').addEventListener('change', loadPhoto);
+$('pilePhoto2').addEventListener('change', loadPhoto);
+// ---------- Full-screen viewer ----------
+function openViewer(){ $('viewer').hidden = false; document.body.classList.add('viewing'); requestAnimationFrame(fit); }
+function closeViewer(){ stopCam(); closePop(); $('viewer').hidden = true; document.body.classList.remove('viewing'); }
+// Size the picture to fit between the top and bottom bars, keeping its shape, so labels line up with it.
+function fit(){
+  const v = $('video'), w = live && v.videoWidth ? v.videoWidth : src ? src.width : 4, h = live && v.videoHeight ? v.videoHeight : src ? src.height : 3;
+  const box = $('vmid').getBoundingClientRect(), k = Math.min(box.width / w, box.height / h);
+  Object.assign($('stage').style, { width: Math.floor(w * k) + 'px', height: Math.floor(h * k) + 'px' });
+  placePop();
+}
+window.addEventListener('resize', () => { if (!$('viewer').hidden) fit(); });
+$('vClose').addEventListener('click', closeViewer);
+document.addEventListener('keydown', e => { if (e.key === 'Escape' && !$('viewer').hidden) { if (popP) { closePop(); drawPile(); } else closeViewer(); } });
+function updateBar(){ $('scanBtn').textContent = live ? 'Freeze' : stream ? 'Back to live' : 'Live camera'; }
 // ---------- Live camera: find pieces in every frame, follow them, identify each new one once ----------
 let loopT = 0, inflight = 0, nextId = 1;
 const frameCanvas = document.createElement('canvas'), smallCanvas = document.createElement('canvas');
@@ -725,30 +771,30 @@ function liveLoop(){
   loopT = setTimeout(liveLoop, 90);
 }
 function setLive(on){
-  closePop(); live = on; clearTimeout(loopT); const c = $('pileCanvas');
-  if (on) { $('video').hidden = false; c.hidden = false; Object.assign(c.style, { position: 'absolute', inset: '0', width: '100%', height: '100%' });
-    $('scanBtn').hidden = false; $('scanBtn').textContent = 'Freeze picture'; $('camBtn').textContent = 'Stop camera'; liveLoop(); }
-  else { c.style.position = ''; c.style.inset = ''; c.style.height = ''; }
+  closePop(); live = on; clearTimeout(loopT);
+  $('video').hidden = !on; updateBar(); fit();
+  if (on) liveLoop(); else drawPile();
 }
-function stopCam(){ setLive(false); if (stream) stream.getTracks().forEach(t => t.stop()); stream = null;
-  $('video').hidden = true; $('scanBtn').hidden = true; $('camBtn').textContent = 'Start camera'; }
-$('camBtn').addEventListener('click', async () => {
-  if (stream && !live) { pieces = pieces.filter(t => !t.added); setLive(true); return; } // back from a frozen view
-  if (stream) { stopCam(); return; }
+function stopCam(){ live = false; clearTimeout(loopT); if (stream) stream.getTracks().forEach(t => t.stop()); stream = null; $('video').hidden = true; updateBar(); }
+async function startCam(){
   primeVoice();
   try {
     stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment', width: { ideal: 1280 }, height: { ideal: 720 } }, audio: false });
-    const v = $('video'); v.srcObject = stream; v.hidden = false; await v.play();
-    pieces = []; sel = -1; $('pileDetail').innerHTML = ''; setLive(true);
-  } catch (err) { stream = null;
-    $('pileMsg').textContent = (err.name === 'NotAllowedError' || err.name === 'SecurityError' || !navigator.mediaDevices)
+    const v = $('video'); v.srcObject = stream; await v.play();
+    pieces = []; src = null; $('camErr').textContent = ''; openViewer(); setLive(true);
+    v.onresize = fit; // phones report the real size once the stream runs, and again when rotated
+  } catch (err) { stream = null; closeViewer();
+    $('camErr').textContent = (err.name === 'NotAllowedError' || err.name === 'SecurityError' || !navigator.mediaDevices)
       ? 'The camera is blocked. Allow camera access for this page in your browser settings, and open the app from its web address (not as a file or a preview).'
       : 'The camera could not start (' + err.name + '). Use "Use a photo" instead.'; }
-});
+}
+$('camBtn').addEventListener('click', startCam);
 $('scanBtn').addEventListener('click', () => {
-  if (!live) return; closePop();
-  const f = grabFrame(), c = document.createElement('canvas'); c.width = f.width; c.height = f.height; c.getContext('2d').drawImage(f, 0, 0); src = c;
-  setLive(false); $('video').hidden = true; $('scanBtn').hidden = true; $('camBtn').textContent = 'Back to live camera'; drawPile();
+  if (live) { // freeze the current frame so pieces can be tapped calmly
+    const f = grabFrame(), c = document.createElement('canvas'); c.width = f.width; c.height = f.height; c.getContext('2d').drawImage(f, 0, 0); src = c;
+    setLive(false);
+  } else if (stream) { pieces = pieces.filter(t => !t.added); setLive(true); }
+  else startCam();
 });
 
 // ---------- Voice: say the piece, its colour and its bag ----------
@@ -804,7 +850,7 @@ function announce(p, quiet){
 function primeVoice(){ // phones only allow speech after a tap, so speak an empty line on the first tap
   if (tts && voice !== 'off' && !primeVoice.done) { primeVoice.done = true; const u = new SpeechSynthesisUtterance(' '); u.volume = 0; tts.speak(u); }
 }
-if (!tts) $('voiceSel').closest('label').hidden = true;
+if (!tts) $('voiceSel').hidden = true;
 else { tts.getVoices(); tts.addEventListener && tts.addEventListener('voiceschanged', () => tts.getVoices()); }
 $('voiceSel').value = voice;
 $('voiceSel').addEventListener('change', e => { voice = e.target.value; store.set('voice', voice); if (tts) tts.cancel();
