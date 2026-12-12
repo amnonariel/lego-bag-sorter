@@ -116,6 +116,9 @@ body.viewing{overflow:hidden}
     <button class="alt" id="findAdd">Add</button>
   </div>
   <datalist id="colList"></datalist>
+  <label class="btn alt" style="display:inline-block;margin-top:10px;border:2px solid var(--ink);background:transparent;color:var(--ink)">📷 Photograph the piece you need<input type="file" id="findShot" accept="image/*" capture="environment" hidden></label>
+  <p class="mute" style="margin-top:4px">A loose piece, or its picture in the instructions: zoom in so just that one piece fills the photo.</p>
+  <div id="findPick"></div>
   <p class="mute" id="findHint"></p>
   <div id="findList"></div>
   <div class="row">
@@ -1211,6 +1214,31 @@ $('findPhoto').addEventListener('change', e => { if (!needSome()) { e.target.val
 $('bsFindAll').addEventListener('click', () => {
   rows.forEach((r, i) => { if (r.bag === sheetBag && (done[i] || 0) < r.qty && !isTargetRow(i)) addTarget(rowTarget(i)); });
   saveTargets(); closeBag(); $('findCard').scrollIntoView({ behavior: 'smooth', block: 'start' });
+});
+// Pick the needed piece by photographing it (a loose piece, or its picture in the building instructions).
+async function pickByPhoto(file){
+  const box = $('findPick'); box.innerHTML = '<p><span class="spin"></span> Recognising the piece…</p>';
+  try {
+    const cands = (await askBrickognize(await shrink(file))).slice(0, 5);
+    if (!cands.length) { box.innerHTML = '<p class="err">No piece recognised. Zoom in so the piece fills the photo, and try again.</p>'; return; }
+    box.innerHTML = '<p style="margin:10px 0 0"><b>Which one is it?</b> Best guess first.</p>' + cands.map((c, k) => {
+      const hits = lookup(c.id).hits, cols = [];
+      hits.forEach(h => { if (!cols.some(x => x.color === h.color)) cols.push(h); });
+      const btns = cols.length ? cols.map(h => { const rgb = colRGB(h.color); return `<button class="alt" data-fpi="${h.i}">${rgb ? `<span style="display:inline-block;width:14px;height:14px;border-radius:50%;border:1px solid #888;vertical-align:-2px;margin-inline-end:6px;background:rgb(${rgb.join(',')})"></span>` : ''}${esc(h.color || 'This one')} · ${U()} ${esc(h.bag)}</button>`; }).join('')
+        : `<button data-fpid="${esc(c.id)}" data-fpname="${esc(c.name || '')}" class="alt">Look for this</button>`;
+      return `<div class="cand" style="grid-template-columns:64px minmax(0,1fr)">${c.img ? `<img src="${esc(c.img)}" alt="">` : '<span></span>'}<div><b>${esc(c.name || c.id)}</b><br><span class="mute">${esc(c.id)}${c.score != null ? ` · ${Math.round(c.score * 100)}%` : ''}${rows.length && !cols.length ? ' · not in this set' : ''}</span><div class="row" style="margin-top:6px">${btns}</div></div></div>`;
+    }).join('') + '<p class="mute">If the set has it in several colours, pick the colour from the instructions. Not there? Type the part number instead.</p>';
+  } catch (e) {
+    box.innerHTML = `<p class="err">Could not reach the recognition service (${esc(e.message)}). Check your internet connection.</p>`;
+  }
+}
+$('findShot').addEventListener('change', e => { const f = e.target.files[0]; e.target.value = ''; if (f) pickByPhoto(f); });
+$('findPick').addEventListener('click', e => {
+  const t = e.target.closest('button'); if (!t) return;
+  if (t.dataset.fpi != null) addTarget(rowTarget(+t.dataset.fpi));
+  else if (t.dataset.fpid != null) addTarget({ part: t.dataset.fpid, name: t.dataset.fpname, color: $('findCol').value.trim() });
+  else return;
+  $('findPick').innerHTML = ''; $('findErr').textContent = ''; saveTargets();
 });
 renderFind();
 
