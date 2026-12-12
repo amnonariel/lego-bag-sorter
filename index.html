@@ -87,6 +87,7 @@ body.viewing{overflow:hidden}
 .prow img{width:56px;height:56px;object-fit:contain;background:#fff;border-radius:8px}
 .prow.full{opacity:.55}
 .prow .ctr span{min-width:54px;text-align:center;font-weight:600;white-space:nowrap}
+.prow button.on{background:#ffd500;color:#000;border-color:#ffd500}
 .chip{display:inline-flex;align-items:center;gap:6px;font-weight:700;padding:4px 10px;border-radius:99px;color:#fff;font-size:14px}
 @media(max-width:600px){.bagnum{min-width:96px;height:96px;font-size:50px}}
 </style>
@@ -106,11 +107,30 @@ body.viewing{overflow:hidden}
   <p id="camErr" class="mute"></p>
 </section>
 
+<section class="card" id="findCard">
+  <h2>Find a piece in a pile</h2>
+  <p class="mute">Pick the pieces you need, then point the camera at the pile. Only those pieces get outlined in yellow.</p>
+  <div class="row">
+    <input id="findPart" placeholder="Part no., e.g. 3023" style="flex:1 1 140px" autocomplete="off">
+    <input id="findCol" placeholder="Colour (any)" list="colList" style="flex:1 1 140px" autocomplete="off">
+    <button class="alt" id="findAdd">Add</button>
+  </div>
+  <datalist id="colList"></datalist>
+  <p class="mute" id="findHint"></p>
+  <div id="findList"></div>
+  <div class="row">
+    <button class="red" id="findCam">Find with camera</button>
+    <label class="btn alt" style="border:2px solid var(--ink);background:transparent;color:var(--ink)">Find in a photo<input type="file" id="findPhoto" accept="image/*" capture="environment" hidden></label>
+  </div>
+  <p id="findErr" class="mute"></p>
+</section>
+
 <!-- What is in one bag -->
 <div class="sheet" id="bagSheet" hidden>
   <div class="sheetIn" role="dialog" aria-labelledby="bsTitle">
     <div class="shTop"><div><h2 id="bsTitle" style="margin:0"></h2><p class="mute" id="bsSub" style="margin:0"></p></div><button class="alt" id="bsClose" aria-label="Close" style="min-width:46px;padding:0">×</button></div>
     <label class="mute" style="display:flex;gap:6px;align-items:center;margin:6px 0"><input type="checkbox" id="bsHide" style="width:auto;min-height:0"> Hide parts that are fully sorted</label>
+    <div class="row" style="margin:4px 0 8px"><button class="alt" id="bsFindAll">🔍 Find this bag's missing pieces</button></div>
     <div id="bsList"></div>
   </div>
 </div>
@@ -215,6 +235,8 @@ const SAMPLE = `part,colour,bag,qty
 let rows = store.get('rows', []), setName = store.get('name', ''), done = store.get('done', {});
 // What pieces are sorted into: the numbered bags of one set ('bag'), or whole sets loaded by number ('set').
 let unit = store.get('unit', 'bag');
+// Find mode: the pieces the user is looking for in a pile (see Find mode below).
+let findMode = false, targets = store.get('find', []);
 const U = cap => unit === 'set' ? (cap ? 'Set' : 'set') : (cap ? 'Bag' : 'bag');
 
 // ---------- parsing ----------
@@ -293,7 +315,7 @@ function renderAll(){
   const parts = rows.reduce((s, r) => s + r.qty, 0);
   const nb = new Set(rows.map(r => r.bag)).size;
   $('setline').textContent = has ? `${setName || 'Your set'}: ${parts} pieces in ${nb} ${U()}${nb === 1 ? '' : 's'}` : 'No set loaded yet. Start by setting up your set below.';
-  renderBags();
+  renderBags(); renderFind();
 }
 
 function hitRows(hits){
@@ -606,7 +628,7 @@ async function checkSet(auto){
   box.innerHTML = html;
 }
 $('checkSet').addEventListener('click', () => checkSet(false));
-$('reset').addEventListener('click', () => { $('checkMsg').innerHTML = ''; rows = []; done = {}; setName = ''; unit = 'bag'; store.set('unit', unit); store.set('rows', []); store.set('done', {}); store.set('name', ''); store.set('csv', ''); $('csv').value = ''; $('setName').value = ''; $('result').innerHTML = ''; renderAll(); });
+$('reset').addEventListener('click', () => { $('checkMsg').innerHTML = ''; rows = []; done = {}; setName = ''; unit = 'bag'; store.set('unit', unit); store.set('rows', []); store.set('done', {}); store.set('name', ''); store.set('csv', ''); $('csv').value = ''; $('setName').value = ''; $('result').innerHTML = ''; targets = []; store.set('find', targets); renderAll(); renderFind(); });
 
 $('csv').value = store.get('csv', ''); $('setName').value = setName;
 updateLinks(); renderAll();
@@ -722,6 +744,7 @@ function drawPile(){
   ctx.clearRect(0, 0, c.width, c.height);
   if (!overlay && src) ctx.drawImage(src, 0, 0);
   const W = c.width, H = c.height, fs = Math.max(16, Math.round(W / 16));
+  if (findMode) { drawFind(ctx, W, H, fs, overlay); return; }
   pieces.forEach((p, k) => {
     const x = p.x * W, y = p.y * H, w = p.w * W, h = p.h * H;
     const busy = p.state === 'wait' || p.state === 'new';
@@ -764,6 +787,7 @@ async function scan(){
       if (o) Object.assign(p, { cands: o.cands, thumb: o.thumb, sorted: o.sorted, state: 'ok' }); }
     pieces.forEach(p => p.cands && decide(p)); drawPile();
     let next = 0; const todo = pieces.filter(p => p.state === 'wait');
+    if (findMode) todo.sort((a, b) => prio(a) - prio(b)); // pieces in a colour we need first
     const worker = async () => { while (next < todo.length) { const p = todo[next++];
       try { const { blob, url } = await cropBlob(p); p.thumb = url; p.cands = await askBrickognize(blob); p.state = 'ok'; decide(p); }
       catch (e) { p.state = 'err'; p.err = e.message; }
@@ -798,7 +822,8 @@ function placePop(){
 function openPop(p){
   popP = p; sel = pieces.indexOf(p); const pop = $('pop');
   let html;
-  if (p.match) {
+  if (findMode) html = findPop(p);
+  else if (p.match) {
     const c = p.match.c, row = p.row || p.match.hits[0];
     html = `<div class="ptop"><span><b>${esc(c.name || c.id)}</b></span><button class="alt x" data-close aria-label="Close">×</button></div>
       <div class="pics"><figure>${p.thumb ? `<img src="${p.thumb}" alt="Your photo">` : ''}Your photo</figure>
@@ -812,8 +837,8 @@ function openPop(p){
   } else {
     html = `<div class="ptop">${p.thumb ? `<img src="${p.thumb}" alt="">` : ''}<span><b>${p.state === 'wait' || p.state === 'new' ? 'Identifying…' : 'Not in this set, or unclear'}</b></span><button class="alt x" data-close aria-label="Close">×</button></div>`;
   }
-  const more = (p.cands || []).some(c => c !== (p.match && p.match.c) && lookup(c.id).hits.length);
-  html += `<div class="two">${more ? '<button class="alt" data-next>Wrong piece</button>' : ''}<button class="alt" data-hide>Ignore it</button></div>`;
+  const more = !findMode && (p.cands || []).some(c => c !== (p.match && p.match.c) && lookup(c.id).hits.length);
+  if (!findMode) html += `<div class="two">${more ? '<button class="alt" data-next>Wrong piece</button>' : ''}<button class="alt" data-hide>Ignore it</button></div>`;
   if (voice !== 'off') html = html.replace('<button class="alt x" data-close', '<button class="alt x" data-say aria-label="Say it again">🔊</button><button class="alt x" data-close');
   pop.innerHTML = html; pop.hidden = false; placePop(); drawPile();
   if (popSaid !== p || p.saidState !== p.state + (p.match && p.match.c.id)) { popSaid = p; p.saidState = p.state + (p.match && p.match.c.id); announce(p); }
@@ -825,6 +850,7 @@ $('pop').addEventListener('click', e => {
   if (t.dataset.say != null) { announce(p); return; }
   if (t.dataset.put != null) { const i = +t.dataset.put; done[i] = Math.min(rows[i].qty, (done[i] || 0) + 1); store.set('done', done); p.sorted = true; renderBags(); closePop(); drawPile(); return; }
   if (t.dataset.hide != null) { p.ignored = true; closePop(); drawPile(); return; }
+  if (t.dataset.got != null) { gotIt(p); return; }
   if (t.dataset.next != null) { // try the next likely match that is in this set
     const c0 = p.match && p.match.c, rest = p.cands.filter(c => c !== c0);
     p.cands = c0 ? [...rest, c0] : rest; decide(p); openPop(p);
@@ -832,7 +858,7 @@ $('pop').addEventListener('click', e => {
 });
 $('pileCanvas').addEventListener('click', e => {
   const r = e.target.getBoundingClientRect(), x = (e.clientX - r.left) / r.width, y = (e.clientY - r.top) / r.height, m = 0.03;
-  const vis = p => !p.ignored && (showAll || p.match || p.sorted);
+  const vis = p => !p.ignored && (findMode ? (p.find || p.got || showAll) : (showAll || p.match || p.sorted));
   const hits = pieces.filter(p => vis(p) && x > p.x - m && x < p.x + p.w + m && y > p.y - m - 0.06 && y < p.y + p.h + m);
   if (hits.length) { // nearest centre wins when boxes overlap
     hits.sort((a, b) => Math.hypot(a.x + a.w / 2 - x, a.y + a.h / 2 - y) - Math.hypot(b.x + b.w / 2 - x, b.y + b.h / 2 - y));
@@ -854,7 +880,7 @@ async function loadPhoto(e){
     c.width = Math.round(img.width * k); c.height = Math.round(img.height * k); c.getContext('2d').drawImage(img, 0, 0, c.width, c.height); src = c; pieces = []; updateBar(); fit(); scan(); }
   catch { $('pileMsg').textContent = 'Could not open that photo. Try a JPEG or PNG.'; }
 }
-$('pilePhoto').addEventListener('change', loadPhoto);
+$('pilePhoto').addEventListener('change', e => { findMode = false; loadPhoto(e); });
 $('pilePhoto2').addEventListener('change', loadPhoto);
 // ---------- Full-screen viewer ----------
 function openViewer(){ $('viewer').hidden = false; document.body.classList.add('viewing'); requestAnimationFrame(fit); }
@@ -894,11 +920,11 @@ function track(dets){
 }
 function pump(){
   // identify pieces that have stayed put for a few frames, at most 3 at a time
-  for (const t of pieces) {
+  for (const t of findMode ? [...pieces].sort((a, b) => prio(a) - prio(b)) : pieces) {
     if (inflight >= 3) break;
     if (t.state !== 'new' || t.seen < 4 || t.missed) continue;
     t.state = 'wait'; inflight++; src = grabFrame();
-    cropBlob(t).then(async ({ blob, url }) => { t.thumb = url; t.cands = await askBrickognize(blob); t.state = 'ok'; decide(t); if (t.match && live) announce(t, true); })
+    cropBlob(t).then(async ({ blob, url }) => { t.thumb = url; t.cands = await askBrickognize(blob); t.state = 'ok'; decide(t); if (!findMode && t.match && live) announce(t, true); })
       .catch(e => { t.state = 'err'; t.err = e.message; setTimeout(() => { if (t.state === 'err') t.state = 'new'; }, 4000); })
       .finally(() => { inflight--; });
   }
@@ -927,14 +953,14 @@ async function startCam(){
   try {
     stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment', width: { ideal: 1280 }, height: { ideal: 720 } }, audio: false });
     const v = $('video'); v.srcObject = stream; await v.play();
-    pieces = []; src = null; $('camErr').textContent = ''; openViewer(); setLive(true);
+    pieces = []; src = null; $('camErr').textContent = ''; $('findErr').textContent = ''; openViewer(); setLive(true);
     v.onresize = fit; // phones report the real size once the stream runs, and again when rotated
   } catch (err) { stream = null; closeViewer();
-    $('camErr').textContent = (err.name === 'NotAllowedError' || err.name === 'SecurityError' || !navigator.mediaDevices)
+    $(findMode ? 'findErr' : 'camErr').textContent = (err.name === 'NotAllowedError' || err.name === 'SecurityError' || !navigator.mediaDevices)
       ? 'The camera is blocked. Allow camera access for this page in your browser settings, and open the app from its web address (not as a file or a preview).'
       : 'The camera could not start (' + err.name + '). Use "Use a photo" instead.'; }
 }
-$('camBtn').addEventListener('click', startCam);
+$('camBtn').addEventListener('click', () => { findMode = false; startCam(); });
 $('scanBtn').addEventListener('click', () => {
   if (live) { // freeze the current frame so pieces can be tapped calmly
     const f = grabFrame(), c = document.createElement('canvas'); c.width = f.width; c.height = f.height; c.getContext('2d').drawImage(f, 0, 0); src = c;
@@ -967,6 +993,7 @@ function utter(text, lang){
 // make "Plate 1 x 2" sound like "Plate 1 by 2"
 const sayName = n => String(n || '').replace(/(\d)\s*x\s*(?=\d)/gi, '$1 by ').replace(/\s*\/\s*/g, ', ');
 function announce(p, quiet){
+  if (findMode) { announceFound(p, quiet); return; }
   if (!tts || voice === 'off') return;
   if (quiet && (tts.speaking || tts.pending)) return; // live mode: don't pile up announcements
   tts.cancel();
@@ -1021,7 +1048,7 @@ function renderBagSheet(){
   $('bsList').innerHTML = shown.length ? shown.map(r => `<div class="prow${r.got >= r.qty ? ' full' : ''}">
       ${refImg(r.part, r.color, '') || '<span></span>'}
       <div><b>${esc(r.name || r.part)}</b><br><span class="mute">${[r.name ? esc(r.part) : '', esc(r.color || '')].filter(Boolean).join(' · ')}</span>${r.hint ? `<br><span class="mute" style="font-size:13px">${esc(r.hint)}</span>` : ''}</div>
-      <div class="ctr"><button class="alt" data-bsdec="${r.i}" aria-label="One less sorted">−</button><span>${r.got} / ${r.qty}</span><button data-bsinc="${r.i}" aria-label="One more sorted">+</button></div>
+      <div class="ctr"><button class="alt" data-bsdec="${r.i}" aria-label="One less sorted">−</button><span>${r.got} / ${r.qty}</span><button data-bsinc="${r.i}" aria-label="One more sorted">+</button><button class="alt${isTargetRow(r.i) ? ' on' : ''}" data-bsfind="${r.i}" aria-label="Find this piece in a pile" title="Find this piece in a pile">🔍</button></div>
     </div>`).join('') : '<p class="mute">Everything in this bag is sorted.</p>';
 }
 document.addEventListener('click', e => { const t = e.target.closest('[data-bag]'); if (t && !e.target.closest('#bagSheet')) openBag(t.dataset.bag); });
@@ -1030,13 +1057,164 @@ $('bsClose').addEventListener('click', closeBag);
 $('bagSheet').addEventListener('click', e => {
   if (e.target.id === 'bagSheet') { closeBag(); return; }
   const t = e.target.closest('button'); if (!t) return;
+  if (t.dataset.bsfind != null) { toggleRow(+t.dataset.bsfind); return; }
   const i = t.dataset.bsinc ?? t.dataset.bsdec; if (i == null) return;
   done[i] = Math.max(0, Math.min(rows[i].qty, (done[i] || 0) + (t.dataset.bsinc != null ? 1 : -1)));
   store.set('done', done); renderBags(); renderBagSheet(); if (!$('viewer').hidden) drawPile();
 });
 $('bsHide').addEventListener('change', renderBagSheet);
 
-window.__lbs = { compareWithSet, checkSet, parseList, lookup, base, showMatches, segment, announce };
+// ================= Find mode: look for chosen pieces in a pile =================
+// The user picks the pieces they need (typed, or from a bag's list); every piece in the pile is identified
+// as in sorting, but only the ones that match get outlined. Pieces in a needed colour are checked first.
+// A row index is only trusted while that row still holds the same part (the list may have been reloaded).
+const trow = t => t.i != null && rows[t.i] && rows[t.i].part === t.part && (rows[t.i].color || '') === (t.color || '') ? t.i : null;
+const tkey = t => base(t.part) + '|' + String(t.color || '').toLowerCase();
+function addTarget(t){
+  if (targets.some(x => tkey(x) === tkey(t))) return false;
+  targets.push({ part: String(t.part), color: t.color || '', name: t.name || '', i: t.i ?? null, need: Math.max(1, t.need || 1) }); return true;
+}
+const rowTarget = i => ({ part: rows[i].part, color: rows[i].color, name: rows[i].name, i, need: rows[i].qty - Math.min(done[i] || 0, rows[i].qty) });
+const isTargetRow = i => targets.some(t => trow(t) === i);
+function saveTargets(){ store.set('find', targets); renderFind(); if (sheetBag != null) renderBagSheet(); }
+function toggleRow(i){
+  const k = targets.findIndex(t => trow(t) === i || tkey(t) === tkey(rows[i]));
+  if (k >= 0) targets.splice(k, 1); else addTarget(rowTarget(i));
+  saveTargets();
+}
+function renderFind(){
+  $('findList').innerHTML = targets.length ? targets.map((t, k) => { const i = trow(t);
+    return `<div class="prow">${refImg(t.part, t.color, '') || '<span></span>'}
+      <div><b>${targets.length > 1 ? (k + 1) + '. ' : ''}${esc(t.name || 'Part ' + t.part)}</b><br><span class="mute">${[t.name ? esc(t.part) : '', esc(t.color || 'any colour'), i != null ? U() + ' ' + esc(rows[i].bag) : '', t.need > 1 ? 'need ' + t.need : ''].filter(Boolean).join(' · ')}</span></div>
+      <button class="alt" data-fdel="${k}" aria-label="Stop looking for this piece" style="min-width:46px;padding:0">×</button></div>`; }).join('') +
+    (targets.length > 1 ? '<div class="row"><button class="alt" data-fclear>Clear the list</button></div>' : '')
+    : '<p class="mute">No pieces picked yet.</p>';
+  $('findHint').textContent = rows.length ? `Or tap a ${U()} below and tap 🔍 next to the parts you need, or "Find this ${U()}'s missing pieces".` : 'Once a set is loaded you can also pick parts from a bag\'s list.';
+}
+function addTyped(){
+  const part = $('findPart').value.trim().replace(/\s+/g, ''); if (!part) return;
+  const typed = $('findCol').value.trim(), col = typed ? (Object.values(BLCOL).find(n => n.toLowerCase() === typed.toLowerCase()) || typed) : '';
+  // if the loaded set has this part, take its rows (name, bag, how many are still needed)
+  const hits = lookup(part).hits.filter(h => !col || String(h.color).toLowerCase() === col.toLowerCase());
+  if (hits.length) hits.forEach(h => addTarget(rowTarget(h.i))); else addTarget({ part, color: col });
+  $('findPart').value = ''; $('findCol').value = ''; $('findErr').textContent = ''; saveTargets();
+}
+// Does this piece look like one we need? Looks at Brickognize's top 3 guesses; colour from the picture picks between colours.
+function findHit(p){
+  if (!p.cands || !targets.length) return null;
+  let best = null;
+  p.cands.slice(0, 3).forEach((c, k) => {
+    if (c.score != null && c.score < 0.2) return;
+    for (const t of targets) {
+      if (base(c.id) !== base(t.part)) continue;
+      const tc = colRGB(t.color), d = tc && p.rgb && !p.added ? cdist(tc, p.rgb) : null;
+      const s = k * 60 + (d ?? 50);
+      if (!best || s < best.s) best = { t, c, k, d, s };
+    }
+  });
+  if (best) best.colOk = best.d == null || best.d < 95; // guess: room lighting shifts colours a lot
+  return best;
+}
+// how close a piece's colour is to a colour we need (lower = check it sooner)
+function prio(p){
+  const cs = targets.map(t => colRGB(t.color));
+  if (!p.rgb || cs.some(c => !c)) return 0;
+  return Math.min(...cs.map(c => cdist(c, p.rgb)));
+}
+function drawFind(ctx, W, H, fs, overlay){
+  const found = [];
+  pieces.forEach(p => { p.find = p.ignored || p.got ? null : findHit(p); if (p.find && !(overlay && p.missed > 2)) found.push(p); });
+  const pad = fs * 0.35, R = p => [p.x * W - pad, p.y * H - pad, p.w * W + 2 * pad, p.h * H + 2 * pad];
+  if (found.length) { // dim everything except what was found
+    ctx.save(); ctx.fillStyle = 'rgba(0,0,0,.5)'; ctx.beginPath(); ctx.rect(0, 0, W, H);
+    found.forEach(p => ctx.rect(...R(p))); ctx.fill('evenodd'); ctx.restore();
+  }
+  pieces.forEach(p => {
+    if (p.ignored || (overlay && p.missed > 2)) return;
+    const [x, y, w, h] = R(p), busy = p.state === 'wait' || p.state === 'new';
+    if (p.find) {
+      const f = p.find, n = targets.indexOf(f.t);
+      ctx.setLineDash(f.colOk ? [] : [fs / 2, fs / 3]);
+      ctx.lineWidth = fs / 3.2; ctx.strokeStyle = '#000'; ctx.strokeRect(x, y, w, h);
+      ctx.lineWidth = fs / 5; ctx.strokeStyle = '#ffd500'; ctx.strokeRect(x, y, w, h); ctx.setLineDash([]);
+      const txt = (targets.length > 1 ? String(n + 1) : '★') + (f.colOk ? '' : ' colour?');
+      ctx.font = `800 ${fs}px Rubik, system-ui, sans-serif`;
+      const tw = ctx.measureText(txt).width + fs * 0.8, th = fs * 1.35, ty = y - th - 4 >= 0 ? y - th - 4 : y + h + 4;
+      ctx.fillStyle = '#ffd500'; ctx.beginPath(); ctx.roundRect ? ctx.roundRect(x, ty, tw, th, th / 3) : ctx.rect(x, ty, tw, th); ctx.fill();
+      ctx.fillStyle = '#000'; ctx.textBaseline = 'middle'; ctx.fillText(txt, x + fs * 0.4, ty + th / 2 + 1);
+      if (!p.saidFind) { p.saidFind = true; if (!f.t.name && f.c.name) { f.t.name = f.c.name; store.set('find', targets); renderFind(); } if (navigator.vibrate) try { navigator.vibrate(150); } catch {} if (!popP) announceFound(p, true); }
+    } else if (p.got) {
+      ctx.globalAlpha = 0.6; ctx.lineWidth = fs / 8; ctx.strokeStyle = '#8f8'; ctx.strokeRect(x, y, w, h); ctx.globalAlpha = 1;
+    } else if (busy) {
+      if (p.seen !== 1) { ctx.globalAlpha = 0.55; ctx.fillStyle = '#fff'; ctx.beginPath(); ctx.arc(x + w / 2, y + h / 2, fs / 5, 0, 7); ctx.fill(); ctx.globalAlpha = 1; }
+    } else if (showAll || p === popP) {
+      ctx.lineWidth = fs / 10; ctx.strokeStyle = 'rgba(255,255,255,.55)'; ctx.strokeRect(x, y, w, h);
+    }
+  });
+  placePop();
+  const n = pieces.length, checked = pieces.filter(p => p.cands).length, wait = pieces.filter(p => p.state === 'wait').length, k = found.length;
+  const what = targets.length === 1 ? 'the piece' : `${targets.length} kinds of piece`;
+  $('pileMsg').textContent = !targets.length ? 'Nothing left to look for. Close this and pick more pieces.'
+    : overlay ? (k ? `Found ${k}. Tap a yellow box to check it.` : n ? `Looking for ${what}. Checked ${checked} of ${n} pieces in view. Hold still over the pile, or move to another part of it.` : 'Point the camera at the pile, on a plain surface.')
+    : !n ? (src ? 'No pieces found. Spread the pile a little on a plain surface.' : '')
+    : wait ? `Checking ${n} pieces… ${n - wait} done.${k ? ` Found ${k} so far.` : ''}`
+    : k ? `Found ${k}. Tap a yellow box to check it. A dashed box has the right shape but the colour looks different.`
+    : `None of the ${n} pieces looks like ${what}. Try another part of the pile, or tap a piece the app missed.`;
+  const cnt = targets.map(t => found.filter(p => p.find.t === t).length);
+  $('pileLegend').innerHTML = targets.map((t, i) => `<span class="chip" style="background:${cnt[i] ? '#ffd500' : 'rgba(255,255,255,.14)'};color:${cnt[i] ? '#000' : '#fff'}">${targets.length > 1 ? (i + 1) + '. ' : ''}${esc(t.color ? t.color + ' ' : '')}${esc(t.name || t.part)}${cnt[i] ? ' · found' : ''}</span>`).join('');
+}
+function findPop(p){
+  const f = p.find || findHit(p), x = '<button class="alt x" data-close aria-label="Close">×</button>';
+  if (!f) {
+    const c = (p.cands || [])[0], busy = p.state === 'wait' || p.state === 'new';
+    return `<div class="ptop">${p.thumb ? `<img src="${p.thumb}" alt="">` : ''}<span><b>${busy ? 'Checking…' : 'Not one you need'}</b>${c && !busy ? `<br><span class="mute">Looks like ${esc(c.name || c.id)} (${esc(c.id)})</span>` : ''}</span>${x}</div>`;
+  }
+  const t = f.t, i = trow(t);
+  return `<div class="ptop"><span><b>${f.colOk ? 'Found it' : 'Right shape, check the colour'}</b><br>${esc(t.name || f.c.name || t.part)}</span>${x}</div>
+    <div class="pics"><figure>${p.thumb ? `<img src="${p.thumb}" alt="Your photo">` : ''}Your photo</figure>
+    <figure>${refImg(t.part, t.color, f.c.img) || '<img alt="">'}You need</figure></div>
+    <p class="desc">${esc(`${t.color ? t.color + ' ' : ''}${f.c.name || 'part'} (part ${t.part})${i != null ? `, for ${U()} ${rows[i].bag}` : ''}.${f.k ? ' Not the first guess, so look closely.' : ''}`)}</p>
+    <button data-got style="background:#ffd500;color:#000">Got it${t.need > 1 ? ` (${t.need - 1} more to find)` : ''}</button>
+    <button class="alt" data-hide>Not it</button>`;
+}
+function gotIt(p){
+  const f = p.find || findHit(p); if (!f) return;
+  const t = f.t, i = trow(t);
+  if (i != null) { done[i] = Math.min(rows[i].qty, (done[i] || 0) + 1); store.set('done', done); renderBags(); }
+  p.got = true; t.need--;
+  if (t.need <= 0) targets.splice(targets.indexOf(t), 1);
+  saveTargets(); closePop(); drawPile();
+  if (!targets.length && tts && voice !== 'off') { tts.cancel(); voice === 'he' && pickVoice('he') ? utter('מצאת את כל החלקים', 'he') : utter('You found everything.', 'en'); }
+}
+function announceFound(p, quiet){
+  if (!tts || voice === 'off') return;
+  if (quiet && (tts.speaking || tts.pending)) return;
+  tts.cancel();
+  if (p.state === 'wait' || p.state === 'new') return;
+  const f = p.find || findHit(p), he = voice === 'he' && pickVoice('he');
+  if (!f) { he ? utter('זה לא חלק שמחפשים', 'he') : utter('Not one you are looking for.', 'en'); return; }
+  he ? utter(f.colOk ? 'מצאתי' : 'צורה מתאימה, כדאי לבדוק את הצבע', 'he') : utter(f.colOk ? 'Found it.' : 'Right shape, check the colour.', 'en');
+  utter(sayName(f.t.name || f.c.name || f.t.part), 'en');
+}
+$('colList').innerHTML = Object.values(BLCOL).filter(n => !/^(Mx|Glitter|Satin|Chrome|Speckle|Bionicle|Clikits|Fabuland|Little)/.test(n)).map(n => `<option value="${esc(n)}">`).join('');
+$('findAdd').addEventListener('click', addTyped);
+['findPart', 'findCol'].forEach(id => $(id).addEventListener('keydown', e => { if (e.key === 'Enter') addTyped(); }));
+$('findList').addEventListener('click', e => {
+  const t = e.target.closest('button'); if (!t) return;
+  if (t.dataset.fdel != null) targets.splice(+t.dataset.fdel, 1);
+  if (t.dataset.fclear != null) targets = [];
+  saveTargets();
+});
+const needSome = () => { if (targets.length) return true; $('findErr').textContent = 'First pick at least one piece to look for.'; $('findPart').focus(); return false; };
+$('findCam').addEventListener('click', () => { if (!needSome()) return; findMode = true; startCam(); });
+$('findPhoto').addEventListener('change', e => { if (!needSome()) { e.target.value = ''; return; } findMode = true; loadPhoto(e); });
+$('bsFindAll').addEventListener('click', () => {
+  rows.forEach((r, i) => { if (r.bag === sheetBag && (done[i] || 0) < r.qty && !isTargetRow(i)) addTarget(rowTarget(i)); });
+  saveTargets(); closeBag(); $('findCard').scrollIntoView({ behavior: 'smooth', block: 'start' });
+});
+renderFind();
+
+window.__lbs = { compareWithSet, checkSet, parseList, lookup, base, showMatches, segment, announce, findHit, addTarget, get targets(){ return targets; } };
 }
 </script>
 </body>
